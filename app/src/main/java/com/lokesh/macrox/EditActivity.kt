@@ -27,10 +27,11 @@ class EditActivity : Screen() {
     private lateinit var macro: Macro
     private lateinit var name: EditText
 
-    private val triggerHeaderTone = intArrayOf(0xFF8C2D36.toInt(), 0xFF73222A.toInt(), 0xFF631C23.toInt())
-    private val actionHeaderTone = intArrayOf(0xFF1D569E.toInt(), 0xFF174580.toInt(), 0xFF143B6E.toInt())
-    private val constraintHeaderTone = intArrayOf(0xFF236E45.toInt(), 0xFF1B5736.toInt(), 0xFF164A2E.toInt())
-    private val warningTone = intArrayOf(0xFA7A2F7F.toInt(), 0xFA5B2160.toInt(), 0xFA6B2870.toInt())
+    private val triggerHeaderTone = intArrayOf(0x808C2D36.toInt(), 0x8073222A.toInt(), 0x80631C23.toInt())
+    private val actionHeaderTone = intArrayOf(0x801D569E.toInt(), 0x80174580.toInt(), 0x80143B6E.toInt())
+    private val constraintHeaderTone = intArrayOf(0x80236E45.toInt(), 0x801B5736.toInt(), 0x80164A2E.toInt())
+    private val itemTileTone = intArrayOf(0x802C4266.toInt(), 0x80243756.toInt(), 0x8020314D.toInt())
+    private val warningTone = intArrayOf(0xCC7A2F7F.toInt(), 0xCC5B2160.toInt(), 0xCC6B2870.toInt())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -145,13 +146,18 @@ class EditActivity : Screen() {
     }
 
     private fun shareMacro(m: Macro) {
-        val json = Store.exportMacrosJson(listOf(m))
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Macrox: ${m.name}")
-            putExtra(Intent.EXTRA_TEXT, json)
+        try {
+            val uri = MacroxFileProvider.createShareUri(this, listOf(m))
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = Store.MACROX_MIME
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "${m.name}${Store.MACROX_EXT}")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(send, "Share ${m.name}.macrox"))
+        } catch (e: Exception) {
+            toast("Share failed: ${e.message ?: "error"}")
         }
-        startActivity(Intent.createChooser(send, "Share macro"))
     }
 
     private class Choice(
@@ -162,22 +168,40 @@ class EditActivity : Screen() {
         val needsAccessibility: Boolean = false,
     )
 
-    /** Outer big box uses Image 3 dark blue Glass.PANEL; title header tile stays color-coded like Image 2. */
+    /** Outer big box uses Image 3 dark blue Glass.PANEL; title header tile is 50% transparent color-coded. */
     private fun sectionCard(
+        kind: String,
         title: String,
         headerTone: IntArray,
+        backingList: MutableList<Item>,
         onAdd: () -> Unit,
         body: LinearLayout.() -> Unit,
     ) {
+        val canPaste = Store.hasCopied(this, kind)
         list.addSpaced(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = glass(22, Glass.PANEL)
-            // Colored header title tile
+            // 50% transparent colored header title tile
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 background = glass(18, Glass.PANEL, tone = headerTone)
-                setPadding(dp(14), dp(8), dp(10), dp(8))
+                setPadding(dp(14), dp(8), dp(8), dp(8))
                 addView(label(title, 16f, TEXT, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                if (canPaste) {
+                    addView(label("Paste", 13f, CHOSEN, true).apply {
+                        gravity = Gravity.CENTER
+                        background = glass(12, Glass.KEY, tone = itemTileTone)
+                        setPadding(dp(10), dp(4), dp(10), dp(4))
+                        isClickable = true
+                        setOnClickListener {
+                            Store.copiedItem(this@EditActivity)?.let {
+                                backingList.add(it.deepCopy())
+                                toast("Pasted into $title")
+                                rebuild()
+                            }
+                        }
+                    }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(6) })
+                }
                 addView(label("+", 22f, TEXT, true).apply {
                     gravity = Gravity.CENTER
                     setPadding(dp(10), dp(2), dp(10), dp(2))
@@ -198,8 +222,10 @@ class EditActivity : Screen() {
     private fun triggersSection() {
         val choices = Trigger.values().map { Choice(it.name, it.title, it.category, it.input) }
         sectionCard(
+            kind = "trigger",
             title = "Triggers",
             headerTone = triggerHeaderTone,
+            backingList = macro.triggers,
             onAdd = {
                 showCategorizedPicker("Add Trigger", choices) { chosen ->
                     ask(chosen) { value, label ->
@@ -227,7 +253,7 @@ class EditActivity : Screen() {
                     val tile = LinearLayout(context).apply {
                         gravity = Gravity.CENTER_VERTICAL
                         setPadding(dp(10), dp(8), dp(6), dp(8))
-                        background = glass(14)
+                        background = glass(14, tone = itemTileTone)
                         isClickable = true
                         setOnClickListener { showItemPopup("trigger", macro.triggers, index, item, choice, title) }
                         addView(LinearLayout(context).apply {
@@ -236,7 +262,7 @@ class EditActivity : Screen() {
                             if (subtitle.isNotEmpty()) addView(label(subtitle, 12f, SECONDARY))
                         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                         if (macro.triggers.size > 1) {
-                            addView(dragHandle(itemsBox, macro.triggers, row))
+                            addView(dragHandle(itemsBox, macro.triggers, index, row))
                         }
                     }
                     addView(tile, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -269,8 +295,10 @@ class EditActivity : Screen() {
         val choices = Action.values().map { Choice(it.name, it.title, it.category, it.input, it.needsAccessibility) }
         val accessibilityOn = MacroAccessibilityService.isEnabled(this)
         sectionCard(
+            kind = "action",
             title = "Actions",
             headerTone = actionHeaderTone,
+            backingList = macro.actions,
             onAdd = {
                 showCategorizedPicker("Add Action", choices) { chosen ->
                     ask(chosen) { value, label ->
@@ -298,7 +326,7 @@ class EditActivity : Screen() {
                 row.apply {
                     orientation = LinearLayout.VERTICAL
                     alpha = if (item.enabled) 1f else 0.45f
-                    background = if (needsWarn) glass(14, Glass.PANEL, tone = warningTone) else glass(14)
+                    background = if (needsWarn) glass(14, Glass.PANEL, tone = warningTone) else glass(14, tone = itemTileTone)
                     setPadding(dp(10), dp(8), dp(6), dp(8))
                     isClickable = true
                     setOnClickListener { showItemPopup("action", macro.actions, index, item, choice, title, needsWarn) }
@@ -316,7 +344,7 @@ class EditActivity : Screen() {
                             })
                         }
                         if (macro.actions.size > 1) {
-                            addView(dragHandle(itemsBox, macro.actions, row))
+                            addView(dragHandle(itemsBox, macro.actions, index, row))
                         }
                     }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
@@ -338,8 +366,10 @@ class EditActivity : Screen() {
     private fun constraintsSection() {
         val choices = Condition.values().map { Choice(it.name, it.title, it.category, it.input) }
         sectionCard(
+            kind = "constraint",
             title = "Constraints",
             headerTone = constraintHeaderTone,
+            backingList = macro.conditions,
             onAdd = {
                 showCategorizedPicker("Add Constraint", choices) { chosen ->
                     ask(chosen) { value, label ->
@@ -360,11 +390,12 @@ class EditActivity : Screen() {
                 val choice = choices.firstOrNull { it.type == item.type }
                 val title = choice?.title ?: item.type
                 val subtitle = formatItemSubtitle(item)
-                val row = LinearLayout(context).apply {
+                val row = LinearLayout(context)
+                row.apply {
                     gravity = Gravity.CENTER_VERTICAL
                     alpha = if (item.enabled) 1f else 0.45f
                     setPadding(dp(10), dp(8), dp(6), dp(8))
-                    background = glass(14)
+                    background = glass(14, tone = itemTileTone)
                     isClickable = true
                     setOnClickListener { showItemPopup("constraint", macro.conditions, index, item, choice, title) }
                     addView(LinearLayout(context).apply {
@@ -373,7 +404,7 @@ class EditActivity : Screen() {
                         if (subtitle.isNotEmpty()) addView(label(subtitle, 12f, SECONDARY))
                     }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                     if (macro.conditions.size > 1) {
-                        addView(dragHandle(itemsBox, macro.conditions, this@apply))
+                        addView(dragHandle(itemsBox, macro.conditions, index, row))
                     }
                 }
                 addSpaced(row, 6)
@@ -381,74 +412,92 @@ class EditActivity : Screen() {
         }
     }
 
-    /** Touch drag handle to smoothly drag-reorder items inside Triggers/Actions/Constraints. */
+    /**
+     * Crash-proof touch drag handle: never removes/re-adds views during ACTION_MOVE.
+     * Translates sibling rows visually during drag and commits the list reorder safely on drop.
+     */
     @SuppressLint("ClickableViewAccessibility")
-    private fun dragHandle(container: LinearLayout, backingList: MutableList<Item>, rowView: View): View =
+    private fun dragHandle(container: LinearLayout, backingList: MutableList<Item>, startIndex: Int, rowView: View): View =
         label("≡", 22f, SECONDARY, true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(10), dp(2), dp(8), dp(2))
-            var startY = 0f
-            var currentIndex = -1
+            setPadding(dp(12), dp(4), dp(8), dp(4))
+            var downY = 0f
+            var targetIndex = startIndex
+            var dragging = false
+            val gap = dp(6).toFloat()
+
+            fun resetTranslations() {
+                for (i in 0 until container.childCount) {
+                    val child = container.getChildAt(i)
+                    child.translationY = 0f
+                    child.elevation = 0f
+                    child.scaleX = 1f
+                    child.scaleY = 1f
+                    if (child === rowView) child.alpha = 1f
+                }
+            }
+
             setOnTouchListener { _, event ->
+                val count = container.childCount
+                if (count != backingList.size || startIndex !in 0 until count) return@setOnTouchListener false
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         scroll.requestDisallowInterceptTouchEvent(true)
-                        startY = event.rawY
-                        currentIndex = container.indexOfChild(rowView)
+                        downY = event.rawY
+                        targetIndex = startIndex
+                        dragging = true
                         rowView.elevation = dp(10).toFloat()
-                        rowView.alpha = 0.88f
                         rowView.scaleX = 1.02f
                         rowView.scaleY = 1.02f
                         true
                     }
                     MotionEvent.ACTION_MOVE -> {
-                        if (currentIndex < 0) return@setOnTouchListener false
-                        val dy = event.rawY - startY
+                        if (!dragging) return@setOnTouchListener false
+                        val dy = event.rawY - downY
                         rowView.translationY = dy
                         val draggedCenter = rowView.top + rowView.height / 2f + dy
-                        if (currentIndex > 0) {
-                            val prev = container.getChildAt(currentIndex - 1)
-                            if (draggedCenter < prev.top + prev.height / 2f) {
-                                swap(container, backingList, currentIndex, currentIndex - 1)
-                                startY -= prev.height + dp(6)
-                                rowView.translationY = event.rawY - startY
-                                currentIndex--
+                        var newTarget = startIndex
+                        if (dy < 0f) {
+                            for (i in startIndex - 1 downTo 0) {
+                                val sib = container.getChildAt(i)
+                                if (draggedCenter < sib.top + sib.height / 2f) newTarget = i
+                            }
+                        } else if (dy > 0f) {
+                            for (i in startIndex + 1 until count) {
+                                val sib = container.getChildAt(i)
+                                if (draggedCenter > sib.top + sib.height / 2f) newTarget = i
                             }
                         }
-                        if (currentIndex < container.childCount - 1) {
-                            val next = container.getChildAt(currentIndex + 1)
-                            if (draggedCenter > next.top + next.height / 2f) {
-                                swap(container, backingList, currentIndex, currentIndex + 1)
-                                startY += next.height + dp(6)
-                                rowView.translationY = event.rawY - startY
-                                currentIndex++
+                        targetIndex = newTarget
+                        val shift = rowView.height + gap
+                        for (i in 0 until count) {
+                            if (i == startIndex) continue
+                            val sib = container.getChildAt(i)
+                            sib.translationY = when {
+                                targetIndex < startIndex && i in targetIndex until startIndex -> shift
+                                targetIndex > startIndex && i in (startIndex + 1)..targetIndex -> -shift
+                                else -> 0f
                             }
                         }
                         true
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                         scroll.requestDisallowInterceptTouchEvent(false)
-                        rowView.translationY = 0f
-                        rowView.elevation = 0f
-                        rowView.scaleX = 1f
-                        rowView.scaleY = 1f
-                        rebuild()
+                        if (!dragging) return@setOnTouchListener false
+                        dragging = false
+                        val finalTarget = targetIndex.coerceIn(0, backingList.lastIndex)
+                        resetTranslations()
+                        if (finalTarget != startIndex && event.actionMasked == MotionEvent.ACTION_UP) {
+                            val moved = backingList.removeAt(startIndex)
+                            backingList.add(finalTarget, moved)
+                        }
+                        scroll.post { rebuild() }
                         true
                     }
                     else -> false
                 }
             }
         }
-
-    private fun swap(container: LinearLayout, backingList: MutableList<Item>, from: Int, to: Int) {
-        if (from !in backingList.indices || to !in backingList.indices) return
-        val tmpItem = backingList[from]
-        backingList[from] = backingList[to]
-        backingList[to] = tmpItem
-        val v = container.getChildAt(from)
-        container.removeViewAt(from)
-        container.addView(v, to)
-    }
 
     /** Centered Image 1 popup when clicking any added trigger/action/constraint. */
     private fun showItemPopup(
@@ -460,7 +509,7 @@ class EditActivity : Screen() {
         title: String,
         needsWarn: Boolean = false,
     ) {
-        val canPaste = Store.hasCopied(kind)
+        val canPaste = Store.hasCopied(this, kind)
         val entries = mutableListOf<PopupEntry>()
         if (needsWarn) {
             entries.add(PopupEntry("Open Accessibility Settings", color = 0xFFFFE082.toInt()) {
@@ -491,11 +540,12 @@ class EditActivity : Screen() {
             rebuild()
         })
         entries.add(PopupEntry("Copy") {
-            Store.copyItem(kind, item)
-            toast("Copied")
+            Store.copyItem(this, kind, item)
+            toast("Copied! Paste available on ${kind.replaceFirstChar { it.uppercase() }}s bar")
+            rebuild()
         })
         entries.add(PopupEntry("Paste", enabled = canPaste) {
-            Store.copiedItem?.let {
+            Store.copiedItem(this)?.let {
                 items.add(index + 1, it.deepCopy())
                 rebuild()
                 toast("Pasted")
@@ -661,10 +711,7 @@ class EditActivity : Screen() {
             layout.addView(secBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
             val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
             val checks = days.mapIndexed { idx, d ->
-                CheckBox(this).apply {
-                    text = d; isChecked = true; setTextColor(TEXT)
-                    tag = idx + 1
-                }.also { layout.addView(it) }
+                glassCheckBox(d, true).apply { tag = idx + 1 }.also { layout.addView(it) }
             }
             showGlassContentDialog(
                 title = "Days & Seconds",
@@ -693,9 +740,9 @@ class EditActivity : Screen() {
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         val group = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL; gravity = Gravity.CENTER }
-        val rSec = RadioButton(this).apply { text = "Sec"; isChecked = true; setTextColor(TEXT); id = View.generateViewId() }
-        val rMin = RadioButton(this).apply { text = "Min"; setTextColor(TEXT); id = View.generateViewId() }
-        val rHr = RadioButton(this).apply { text = "Hr"; setTextColor(TEXT); id = View.generateViewId() }
+        val rSec = glassRadioButton("Sec", true)
+        val rMin = glassRadioButton("Min", false)
+        val rHr = glassRadioButton("Hr", false)
         group.addView(rSec); group.addView(rMin); group.addView(rHr)
         layout.addView(numBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
         layout.addView(group)

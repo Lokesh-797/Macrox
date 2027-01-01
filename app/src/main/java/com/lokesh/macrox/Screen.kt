@@ -204,24 +204,54 @@ abstract class Screen : Activity() {
         setOnCheckedChangeListener { _, on -> changed(on) }
     }
 
+    fun glassCheckBox(text: String, checked: Boolean = true) = android.widget.CheckBox(this).apply {
+        this.text = text
+        isChecked = checked
+        setTextColor(TEXT)
+        setPadding(dp(6), dp(8), dp(8), dp(8))
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        buttonTintList = ColorStateList(states, intArrayOf(CHOSEN, SECONDARY))
+    }
+
+    fun glassRadioButton(text: String, checked: Boolean = false) = android.widget.RadioButton(this).apply {
+        this.text = text
+        isChecked = checked
+        setTextColor(TEXT)
+        id = View.generateViewId()
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        buttonTintList = ColorStateList(states, intArrayOf(CHOSEN, SECONDARY))
+    }
+
+    /** Measures natural width of a popup panel based on its longest text/header/option, clamped to screen. */
+    private fun measurePopupWidth(panel: View, minDp: Int = 168, maxFraction: Float = 0.92f): Int {
+        val screenW = resources.displayMetrics.widthPixels
+        val minW = dp(minDp)
+        val maxW = (screenW * maxFraction).roundToInt()
+        panel.measure(
+            View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        )
+        return panel.measuredWidth.coerceIn(minW, maxW)
+    }
+
     private fun dividerView() = View(this).apply {
         setBackgroundColor(DIVIDER)
         layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1.coerceAtLeast(dp(1) / 2))
     }
 
-    /** Image 1 style centered glass popup list (dark glass card, blue centered title, clean divided rows). */
+    /** Image 1 style centered glass popup list (auto-sized width to longest header/option). */
     fun showGlassPopup(title: String? = null, entries: List<PopupEntry>, onDismiss: (() -> Unit)? = null): Dialog {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = glass(24, Glass.PANEL)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
         }
         if (!title.isNullOrBlank()) {
             panel.addView(label(title, 17f, CHOSEN, true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(16), dp(10), dp(16), dp(12))
+                setPadding(dp(20), dp(10), dp(20), dp(12))
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             panel.addView(dividerView())
         }
@@ -230,7 +260,7 @@ abstract class Screen : Activity() {
             if (idx > 0) listBox.addView(dividerView())
             listBox.addView(label(entry.title, 15f, entry.color, true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(18), dp(13), dp(18), dp(13))
+                setPadding(dp(20), dp(13), dp(20), dp(13))
                 alpha = if (entry.enabled) 1f else 0.35f
                 isClickable = entry.enabled
                 isEnabled = entry.enabled
@@ -249,11 +279,12 @@ abstract class Screen : Activity() {
             panel.addView(listBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         dialog.setContentView(panel)
+        val w = measurePopupWidth(panel, minDp = 190, maxFraction = 0.90f)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setDimAmount(0.65f)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setLayout((resources.displayMetrics.widthPixels * 0.72f).roundToInt(), WRAP_CONTENT)
+            setLayout(w, WRAP_CONTENT)
             setGravity(Gravity.CENTER)
         }
         onDismiss?.let { dialog.setOnDismissListener { it() } }
@@ -261,7 +292,7 @@ abstract class Screen : Activity() {
         return dialog
     }
 
-    /** Image 1 style right-side popup menu anchored cleanly to a 3-dot button. */
+    /** Image 1 style right-side popup menu anchored cleanly to a 3-dot button, auto-sized to longest option. */
     fun showAnchoredGlassMenu(anchor: View, entries: List<PopupEntry>, title: String? = null) {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -269,7 +300,7 @@ abstract class Screen : Activity() {
             elevation = dp(12).toFloat()
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        val popup = PopupWindow(panel, dp(215), WRAP_CONTENT, true).apply {
+        val popup = PopupWindow(panel, WRAP_CONTENT, WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             elevation = dp(12).toFloat()
@@ -277,7 +308,7 @@ abstract class Screen : Activity() {
         if (!title.isNullOrBlank()) {
             panel.addView(label(title, 15f, CHOSEN, true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(12), dp(8), dp(12), dp(10))
+                setPadding(dp(16), dp(8), dp(16), dp(10))
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             panel.addView(dividerView())
         }
@@ -285,7 +316,7 @@ abstract class Screen : Activity() {
             if (idx > 0) panel.addView(dividerView())
             panel.addView(label(entry.title, 14f, entry.color, true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(14), dp(11), dp(14), dp(11))
+                setPadding(dp(18), dp(11), dp(18), dp(11))
                 alpha = if (entry.enabled) 1f else 0.35f
                 isClickable = entry.enabled
                 isEnabled = entry.enabled
@@ -297,16 +328,13 @@ abstract class Screen : Activity() {
                 }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        // Align right edge of popup with right edge of anchor
-        panel.measure(
-            View.MeasureSpec.makeMeasureSpec(dp(215), View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-        )
-        val xOff = anchor.width - dp(215)
+        val w = measurePopupWidth(panel, minDp = 160, maxFraction = 0.85f)
+        popup.width = w
+        val xOff = anchor.width - w
         popup.showAsDropDown(anchor, xOff, dp(4))
     }
 
-    /** Image 1 style centered glass modal dialog for custom views (inputs, search pickers, multi-select). */
+    /** Image 1 style centered glass modal dialog, auto-sized cleanly when content is narrower than maxFraction. */
     fun showGlassContentDialog(
         title: String,
         content: View,
@@ -315,7 +343,8 @@ abstract class Screen : Activity() {
         negativeText: String? = "Close",
         neutralText: String? = null,
         onNeutral: ((Dialog) -> Unit)? = null,
-        widthFraction: Float = 0.86f,
+        widthFraction: Float = 0.90f,
+        forceFullWidth: Boolean = false,
     ): Dialog {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -326,7 +355,7 @@ abstract class Screen : Activity() {
         }
         panel.addView(label(title, 17f, CHOSEN, true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(6), dp(8), dp(10))
+            setPadding(dp(12), dp(6), dp(12), dp(10))
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         panel.addView(dividerView())
         panel.addView(content, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
@@ -374,11 +403,13 @@ abstract class Screen : Activity() {
             panel.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         dialog.setContentView(panel)
+        val w = if (forceFullWidth) (resources.displayMetrics.widthPixels * widthFraction).roundToInt()
+        else measurePopupWidth(panel, minDp = 220, maxFraction = widthFraction)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setDimAmount(0.65f)
             addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-            setLayout((resources.displayMetrics.widthPixels * widthFraction).roundToInt(), WRAP_CONTENT)
+            setLayout(w, WRAP_CONTENT)
             setGravity(Gravity.CENTER)
         }
         dialog.show()

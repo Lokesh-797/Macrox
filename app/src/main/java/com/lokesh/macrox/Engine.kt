@@ -45,6 +45,7 @@ object Engine {
             Store.addLog(c, "${macro.name}: skipped, constraint not met")
             return
         }
+        Store.recordActivated(c, macro.id)
         Store.addLog(c, "${macro.name}: ran")
         step(c, macro, 0)
     }

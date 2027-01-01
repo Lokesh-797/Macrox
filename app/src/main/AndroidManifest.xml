@@ -34,8 +34,27 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:mimeType="application/x-macrox" />
+                <data android:scheme="file" android:mimeType="application/x-macrox" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:host="*" android:pathPattern=".*\\.macrox" />
+                <data android:scheme="file" android:host="*" android:pathPattern=".*\\.macrox" />
+            </intent-filter>
         </activity>
         <activity android:name=".EditActivity" android:exported="false" />
+        <provider
+            android:name=".MacroxFileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <service
             android:name=".MacroService"
             android:exported="false"

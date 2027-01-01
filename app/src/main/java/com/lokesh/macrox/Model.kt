@@ -143,6 +143,8 @@ class Macro(
     val variables: MutableList<LocalVar> = mutableListOf(),
     var category: String = Store.DEFAULT_CATEGORY,
     var createdAt: Long = System.currentTimeMillis(),
+    var pinned: Boolean = false,
+    var lastActivatedAt: Long = 0L,
 ) {
     fun cloneCopy(newId: Long = System.currentTimeMillis()): Macro = Macro(
         id = newId,
@@ -154,6 +156,8 @@ class Macro(
         variables = variables.map { LocalVar(it.name, it.value) }.toMutableList(),
         category = category,
         createdAt = newId,
+        pinned = false,
+        lastActivatedAt = 0L,
     )
 
     fun json(): JSONObject = JSONObject()
@@ -162,6 +166,8 @@ class Macro(
         .put("enabled", enabled)
         .put("category", category)
         .put("createdAt", createdAt)
+        .put("pinned", pinned)
+        .put("lastActivatedAt", lastActivatedAt)
         .put("triggers", JSONArray(triggers.map { it.json() }))
         .put("conditions", JSONArray(conditions.map { it.json() }))
         .put("actions", JSONArray(actions.map { it.json() }))
@@ -180,6 +186,8 @@ class Macro(
                 variables = vars(o, "variables"),
                 category = o.optString("category", Store.DEFAULT_CATEGORY).ifBlank { Store.DEFAULT_CATEGORY },
                 createdAt = o.optLong("createdAt", id),
+                pinned = o.optBoolean("pinned", false),
+                lastActivatedAt = o.optLong("lastActivatedAt", 0L),
             )
         }
         private fun items(o: JSONObject, key: String): MutableList<Item> {
@@ -190,6 +198,25 @@ class Macro(
             val a = o.optJSONArray(key) ?: return mutableListOf()
             return MutableList(a.length()) { LocalVar.from(a.getJSONObject(it)) }
         }
+    }
+}
+
+/** Formats relative last-activated time (sec / min / hour / Yesterday / N days ago). */
+fun formatLastActivated(ts: Long): String {
+    if (ts <= 0L) return "Last activated: Never"
+    val diffSec = ((System.currentTimeMillis() - ts) / 1000L).coerceAtLeast(0L)
+    return when {
+        diffSec < 60L -> "Last activated: $diffSec sec ago"
+        diffSec < 3600L -> {
+            val m = diffSec / 60L
+            "Last activated: $m min ago"
+        }
+        diffSec < 86400L -> {
+            val h = diffSec / 3600L
+            "Last activated: $h ${if (h == 1L) "hour" else "hours"} ago"
+        }
+        diffSec < 172800L -> "Last activated: Yesterday"
+        else -> "Last activated: ${diffSec / 86400L} days ago"
     }
 }
 
@@ -273,6 +300,11 @@ object DurationSpec {
 
 object Store {
     const val DEFAULT_CATEGORY = "Uncategorised"
+    const val MACROX_FORMAT = "macrox-archive"
+    const val MACROX_VERSION = 1
+    const val MACROX_EXT = ".macrox"
+    const val MACROX_MIME = "application/x-macrox"
+
     val BUILTIN_CATEGORIES = listOf(
         "Uncategorised",
         "Config",
@@ -283,20 +315,29 @@ object Store {
         "Utilities",
     )
 
-    // In-memory clipboard for trigger/action/constraint Copy & Paste
-    @Volatile
-    var copiedKind: String? = null
-    @Volatile
-    var copiedItem: Item? = null
+    private fun prefs(c: Context) = c.getSharedPreferences("macrox", Context.MODE_PRIVATE)
 
-    fun copyItem(kind: String, item: Item) {
-        copiedKind = kind
-        copiedItem = item.deepCopy()
+    // Persistent cross-macro clipboard for trigger/action/constraint Copy & Paste
+    fun copyItem(c: Context, kind: String, item: Item) {
+        prefs(c).edit()
+            .putString("clip_kind", kind)
+            .putString("clip_item", item.deepCopy().json().toString())
+            .apply()
     }
 
-    fun hasCopied(kind: String): Boolean = copiedKind == kind && copiedItem != null
+    fun copiedKind(c: Context): String? = prefs(c).getString("clip_kind", null)
 
-    private fun prefs(c: Context) = c.getSharedPreferences("macrox", Context.MODE_PRIVATE)
+    fun copiedItem(c: Context): Item? {
+        val raw = prefs(c).getString("clip_item", null) ?: return null
+        return try { Item.from(JSONObject(raw)) } catch (_: Exception) { null }
+    }
+
+    fun hasCopied(c: Context, kind: String): Boolean =
+        copiedKind(c) == kind && copiedItem(c) != null
+
+    fun clearCopied(c: Context) {
+        prefs(c).edit().remove("clip_kind").remove("clip_item").apply()
+    }
 
     fun load(c: Context): List<Macro> {
         val a = JSONArray(prefs(c).getString("macros", "[]"))
@@ -310,6 +351,14 @@ object Store {
         val all = load(c).toMutableList()
         val at = all.indexOfFirst { it.id == macro.id }
         if (at < 0) all.add(macro) else all[at] = macro
+        saveAll(c, all)
+    }
+
+    @Synchronized
+    fun recordActivated(c: Context, macroId: Long) {
+        val all = load(c)
+        val target = all.firstOrNull { it.id == macroId } ?: return
+        target.lastActivatedAt = System.currentTimeMillis()
         saveAll(c, all)
     }
 
@@ -334,34 +383,37 @@ object Store {
     fun sortMode(c: Context): String = prefs(c).getString("sort_mode", "date") ?: "date"
     fun setSortMode(c: Context, mode: String) = prefs(c).edit().putString("sort_mode", mode).apply()
 
-    fun exportMacrosJson(macros: List<Macro>): String =
-        if (macros.size == 1) macros[0].json().toString(2)
-        else JSONArray(macros.map { it.json() }).toString(2)
+    /** Exports one or multiple macros into a single .macrox archive payload. */
+    fun exportMacrosArchive(macros: List<Macro>): String = JSONObject()
+        .put("format", MACROX_FORMAT)
+        .put("version", MACROX_VERSION)
+        .put("exportedAt", System.currentTimeMillis())
+        .put("macros", JSONArray(macros.map { it.json() }))
+        .toString(2)
 
-    /** Imports either a single macro JSON object or a JSON array of macros. Returns count imported. */
-    fun importMacrosFromJson(c: Context, raw: String): Int {
+    /** Strictly parses a .macrox archive. Throws IllegalArgumentException if not a valid Macrox file. */
+    fun parseMacrosArchive(raw: String): List<Macro> {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return 0
-        val incoming = mutableListOf<Macro>()
-        if (trimmed.startsWith("[")) {
-            val arr = JSONArray(trimmed)
-            for (i in 0 until arr.length()) {
-                incoming.add(Macro.from(arr.getJSONObject(i)))
-            }
-        } else {
-            val obj = JSONObject(trimmed)
-            val arr = obj.optJSONArray("macros")
-            if (arr != null) {
-                for (i in 0 until arr.length()) incoming.add(Macro.from(arr.getJSONObject(i)))
-            } else {
-                incoming.add(Macro.from(obj))
-            }
+        require(trimmed.startsWith("{")) { "Not a valid .macrox file" }
+        val obj = JSONObject(trimmed)
+        require(obj.optString("format") == MACROX_FORMAT) {
+            "Only Macrox (.macrox) files can be imported"
         }
-        if (incoming.isEmpty()) return 0
+        val arr = obj.optJSONArray("macros") ?: throw IllegalArgumentException("No macros inside .macrox file")
+        val list = mutableListOf<Macro>()
+        for (i in 0 until arr.length()) {
+            list.add(Macro.from(arr.getJSONObject(i)))
+        }
+        return list
+    }
+
+    /** Imports only the macros selected by the user from a parsed .macrox archive. */
+    fun importSelectedMacros(c: Context, chosen: List<Macro>): Int {
+        if (chosen.isEmpty()) return 0
         val existing = load(c).toMutableList()
         val usedIds = existing.map { it.id }.toMutableSet()
         var stamp = System.currentTimeMillis()
-        incoming.forEach { m ->
+        chosen.forEach { m ->
             if (m.category.isNotBlank()) addCategory(c, m.category)
             if (m.id in usedIds) {
                 while (stamp in usedIds) stamp++
@@ -372,7 +424,7 @@ object Store {
             existing.add(m)
         }
         saveAll(c, existing)
-        return incoming.size
+        return chosen.size
     }
 
     fun running(c: Context) = prefs(c).getBoolean("running", true)
