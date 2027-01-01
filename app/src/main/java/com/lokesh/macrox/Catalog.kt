@@ -29,19 +29,9 @@ object Catalog {
 
     val triggers: List<CatalogItem> = listOf(
         // Applications
-        CatalogItem("TRG_ACCESSIBILITY_STATE", "Accessibility Service State", "Applications"),
-        CatalogItem("TRG_APP_ACTIVITY", "App Activity Launched/Closed", "Applications", Input.APP),
-        CatalogItem("TRG_APP_INSTALL", "App Install/Remove/Update", "Applications"),
-        CatalogItem("TRG_APP_LAUNCHED", "Application Launched/Closed", "Applications", Input.APP),
-        CatalogItem("TRG_FILE_SHARED", "File Shared to Macrox", "Applications"),
-        CatalogItem("TRG_ICON_LONG_PRESS", "Macrox Icon Long Press Shortcut", "Applications"),
-        CatalogItem("TRG_MEDIA_TRACK", "Media Track Changed", "Applications"),
-        CatalogItem("TRG_POPUP_MESSAGE", "Popup Message", "Applications"),
+        CatalogItem("TRG_APP_LAUNCHED", "Application Launched/Closed", "Applications", Input.APP, needsAccessibility = true),
+        CatalogItem("TRG_POPUP_MESSAGE", "Popup Message", "Applications", Input.TEXT, needsAccessibility = true),
         CatalogItem("TRG_SCREEN_CONTENT", "Screen Content", "Applications", Input.TEXT, needsAccessibility = true),
-        CatalogItem("TRG_SCREENSHOT_CONTENT", "Screenshot Content", "Applications", Input.TEXT),
-        CatalogItem("TRG_SPOTIFY", "Spotify", "Applications"),
-        CatalogItem("TRG_PLUGIN", "Tasker/Locale Plugin", "Applications"),
-        CatalogItem("TRG_TEXT_SHARED", "Text Shared to Macrox", "Applications"),
         CatalogItem("TRG_UI_CLICK", "UI Click", "Applications", Input.TEXT, needsAccessibility = true),
 
         // Battery/Power

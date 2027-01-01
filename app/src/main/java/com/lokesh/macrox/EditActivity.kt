@@ -610,7 +610,7 @@ class EditActivity : Screen() {
             setPadding(0, 0, dp(10), 0)
         }
         val sv = ScrollView(this).apply {
-            scrollbarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+            scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
             addView(body)
         }
         container.addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
@@ -789,7 +789,10 @@ class EditActivity : Screen() {
     private fun ask(choice: Choice, done: (String, String) -> Unit) {
         ensurePermissionFor(choice) {
             when (choice.type) {
+                "TRG_APP_LAUNCHED" -> appLaunchedDialog(done)
+                "TRG_POPUP_MESSAGE" -> popupMessageDialog(done)
                 "TRG_SCREEN_CONTENT" -> screenContentDialog(done)
+                "TRG_UI_CLICK" -> uiClickDialog(done)
                 "ACT_DISPLAY_DIALOG" -> displayDialogConfig(done)
                 else -> when (choice.input) {
                     Input.NONE -> done("", "")
@@ -809,30 +812,268 @@ class EditActivity : Screen() {
         }
     }
 
-    /** Rich Screen Content trigger dialog matching reference Image 4 in Macrox dark glass style. */
-    private fun screenContentDialog(done: (String, String) -> Unit) {
+    /** Formats selected apps summary nicely. Empty list means All applications. */
+    private fun appsSummary(labels: List<String>): String = when {
+        labels.isEmpty() -> "All applications"
+        labels.size <= 2 -> labels.joinToString(", ")
+        else -> "${labels.size} apps"
+    }
+
+    /** Opens app picker IMMEDIATELY with loading spinner while fetching installed apps off the UI thread. */
+    private fun showMultiAppPicker(
+        initialSelected: Set<String>,
+        onDone: (packages: List<String>, labels: List<String>) -> Unit,
+    ) {
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val loadingBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(24), dp(12), dp(24))
+            addView(android.widget.ProgressBar(this@EditActivity).apply {
+                isIndeterminate = true
+            }, LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(12) })
+            addView(label("Loading apps...", 15f, TEXT, true))
+        }
+        container.addView(loadingBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        val selectedPkgs = initialSelected.toMutableSet()
+        var allApps: List<Pair<String, String>> = emptyList()
+        var allSelected = initialSelected.isEmpty()
+
+        val dialog = showGlassContentDialog(
+            title = "Select Applications",
+            content = container,
+            positiveText = "OK",
+            onPositive = {
+                if (allSelected || selectedPkgs.isEmpty()) {
+                    onDone(emptyList(), emptyList())
+                } else {
+                    val chosen = allApps.filter { it.first in selectedPkgs }
+                    onDone(chosen.map { it.first }, chosen.map { it.second })
+                }
+                true
+            },
+            negativeText = "Cancel",
+            widthFraction = 0.90f,
+            forceFullWidth = true,
+        )
+
+        Thread {
+            val loaded = packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+            ).map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
+                .distinctBy { it.first }
+                .sortedBy { it.second.lowercase() }
+
+            runOnUiThread {
+                if (!dialog.isShowing) return@runOnUiThread
+                allApps = loaded
+                container.removeAllViews()
+
+                val search = EditText(this).apply {
+                    hint = "Search apps..."
+                    setTextColor(TEXT); setHintTextColor(SECONDARY)
+                    background = glass(14, Glass.WELL)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                val cbAll = glassCheckBox("All applications", allSelected)
+                val listBox = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, 0, dp(10), 0)
+                }
+                val sv = ScrollView(this).apply {
+                    scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+                    addView(listBox)
+                }
+
+                fun render(query: String) {
+                    listBox.removeAllViews()
+                    val q = query.trim().lowercase()
+                    val filtered = if (q.isEmpty()) allApps else allApps.filter {
+                        it.second.lowercase().contains(q) || it.first.lowercase().contains(q)
+                    }
+                    filtered.forEach { (pkg, appName) ->
+                        val cb = glassCheckBox(appName, !allSelected && pkg in selectedPkgs)
+                        cb.setOnCheckedChangeListener { _, checked ->
+                            if (checked) {
+                                allSelected = false
+                                cbAll.isChecked = false
+                                selectedPkgs.add(pkg)
+                            } else {
+                                selectedPkgs.remove(pkg)
+                            }
+                        }
+                        listBox.addView(cb, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                    }
+                }
+
+                cbAll.setOnCheckedChangeListener { _, checked ->
+                    allSelected = checked
+                    if (checked) selectedPkgs.clear()
+                    render(search.text.toString())
+                }
+                search.addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                    override fun afterTextChanged(s: Editable?) = render(s?.toString() ?: "")
+                })
+
+                container.addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
+                container.addView(cbAll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                container.addView(View(this).apply { setBackgroundColor(DIVIDER) },
+                    LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { topMargin = dp(2); bottomMargin = dp(4) })
+                container.addView(sv, LinearLayout.LayoutParams(MATCH_PARENT, dp(340)))
+                render("")
+            }
+        }.start()
+    }
+
+    /** Magic Text / Dynamic Variables picker matching Image 5. */
+    private fun showMagicTextPicker(onInsert: (String) -> Unit) {
+        val entries = mutableListOf(
+            PopupEntry("Battery Level  {battery}") { onInsert("{battery}") },
+            PopupEntry("Power State  {power_state}") { onInsert("{power_state}") },
+            PopupEntry("Foreground App Name  {foreground_app_name}") { onInsert("{foreground_app_name}") },
+            PopupEntry("Foreground App Package  {foreground_app_package}") { onInsert("{foreground_app_package}") },
+            PopupEntry("Clipboard Text  {clipboard}") { onInsert("{clipboard}") },
+            PopupEntry("Hour (24h)  {hour}") { onInsert("{hour}") },
+            PopupEntry("Minute  {minute}") { onInsert("{minute}") },
+            PopupEntry("Second  {second}") { onInsert("{second}") },
+            PopupEntry("Day of Week  {day_of_week}") { onInsert("{day_of_week}") },
+            PopupEntry("Day of Month  {day_of_month}") { onInsert("{day_of_month}") },
+            PopupEntry("Month  {month}") { onInsert("{month}") },
+            PopupEntry("Year  {year}") { onInsert("{year}") },
+        )
+        macro.variables.forEach { v ->
+            entries.add(0, PopupEntry("Local: {${v.name}} (${v.value})", color = CHOSEN) { onInsert("{${v.name}}") })
+        }
+        showGlassPopup("Select Variable", entries)
+    }
+
+    /** Builds the reusable "Applications: All applications  [⊞]" row. */
+    private fun appSelectorRow(
+        selectedLabel: android.widget.TextView,
+        onTapPick: () -> Unit,
+    ): LinearLayout = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(0, 0, 0, dp(8))
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(label("Applications", 12f, SECONDARY, true))
+            addView(selectedLabel)
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(label("⊞", 20f, TEXT, true).apply {
+            gravity = Gravity.CENTER
+            background = glass(12, Glass.KEY, tone = itemTileTone)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            isClickable = true
+            setOnClickListener { onTapPick() }
+        })
+    }
+
+    /** Builds the reusable "Text to match  [...]" input row with Magic Text picker button. */
+    private fun textWithMagicRow(textBox: EditText): LinearLayout = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(textBox, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        addView(label("...", 16f, TEXT, true).apply {
+            gravity = Gravity.CENTER
+            background = glass(12, Glass.KEY, tone = itemTileTone)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            isClickable = true
+            setOnClickListener {
+                showMagicTextPicker { token ->
+                    val pos = textBox.selectionStart.coerceAtLeast(0)
+                    textBox.text.insert(pos, token)
+                }
+            }
+        })
+    }
+
+    /** Attaches live enable/disable control to OK button based on EditText being non-blank. */
+    private fun bindOkToText(textBox: EditText, okBtn: android.widget.TextView?) {
+        if (okBtn == null) return
+        fun refresh() {
+            val valid = textBox.text.toString().trim().isNotEmpty()
+            okBtn.isEnabled = valid
+            okBtn.isClickable = valid
+            okBtn.alpha = if (valid) 1f else 0.35f
+        }
+        refresh()
+        textBox.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = refresh()
+        })
+    }
+
+    /** Image 3: Application Launched/Closed -> then opens async Select Applications popup. */
+    private fun appLaunchedDialog(done: (String, String) -> Unit) {
         val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        layout.addView(label("State", 12f, SECONDARY, true))
-        val stateGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-        val rOn = glassRadioButton("On Screen", true)
-        val rOff = glassRadioButton("Off Screen", false)
-        stateGroup.addView(rOn); stateGroup.addView(rOff)
-        layout.addView(stateGroup, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        val rLaunched = glassRadioButton("Application Launched", true)
+        val rClosed = glassRadioButton("Application Closed", false)
+        group.addView(rLaunched)
+        group.addView(rClosed)
+        val cbLegacy = glassCheckBox("Force legacy mechanism", false)
+        layout.addView(group)
+        layout.addView(cbLegacy, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+        layout.addView(label(
+            "Fallback option if you experience issues with app launch detection.",
+            12f, SECONDARY
+        ).apply { setPadding(dp(8), dp(2), dp(8), dp(4)) })
 
-        layout.addView(label("Match Option", 12f, SECONDARY, true))
+        showGlassContentDialog(
+            title = "Select Option",
+            content = layout,
+            positiveText = "OK",
+            onPositive = {
+                val mode = if (rLaunched.isChecked) "launched" else "closed"
+                val legacy = cbLegacy.isChecked
+                showMultiAppPicker(emptySet()) { pkgs, labels ->
+                    val json = org.json.JSONObject()
+                        .put("mode", mode)
+                        .put("legacy", legacy)
+                        .put("apps", org.json.JSONArray(pkgs))
+                        .toString()
+                    val summary = "${if (mode == "launched") "Launched" else "Closed"} • ${appsSummary(labels)}"
+                    done(json, summary)
+                }
+                true
+            },
+            negativeText = "Cancel",
+            widthFraction = 0.88f,
+            forceFullWidth = true,
+        )
+    }
+
+    /** Images 4–5: Popup Message trigger dialog (Contains / Exact match above text, app picker, OK disabled when blank). */
+    private fun popupMessageDialog(done: (String, String) -> Unit) {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var selectedPkgs = emptyList<String>()
+        var selectedLabels = emptyList<String>()
+        val appLabel = label("All applications", 15f, TEXT, true)
+        layout.addView(appSelectorRow(appLabel) {
+            showMultiAppPicker(selectedPkgs.toSet()) { pkgs, labels ->
+                selectedPkgs = pkgs; selectedLabels = labels
+                appLabel.text = appsSummary(labels)
+            }
+        })
+
         val matchGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
-        val rText = glassRadioButton("Text content", true)
-        val rViewId = glassRadioButton("View id", false)
-        matchGroup.addView(rText); matchGroup.addView(rViewId)
-        layout.addView(matchGroup, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        val rContains = glassRadioButton("Contains", true)
+        val rExact = glassRadioButton("Exact match", false)
+        matchGroup.addView(rContains); matchGroup.addView(rExact)
+        layout.addView(matchGroup, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
 
+        layout.addView(label("Text to match", 12f, CHOSEN, true))
         val textBox = EditText(this).apply {
-            hint = "Text to match (* wildcards supported)"
+            hint = "e.g. {battery} or message text"
             setTextColor(TEXT); setHintTextColor(SECONDARY)
             background = glass(14, Glass.WELL)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        layout.addView(textBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        layout.addView(textWithMagicRow(textBox), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+        layout.addView(label("* wildcards supported", 11f, SECONDARY).apply { setPadding(dp(4), dp(4), 0, dp(6)) })
 
         val cbRegex = glassCheckBox("Enable regular expression matching", false)
         val cbCase = glassCheckBox("Case insensitive", true)
@@ -840,30 +1081,184 @@ class EditActivity : Screen() {
         layout.addView(cbCase)
 
         showGlassContentDialog(
+            title = "Popup Message",
+            content = ScrollView(this).apply { addView(layout) },
+            positiveText = "OK",
+            onPositive = {
+                val query = textBox.text.toString().trim()
+                if (query.isEmpty()) return@showGlassContentDialog false
+                val match = if (rExact.isChecked) "exact" else "contains"
+                val json = org.json.JSONObject()
+                    .put("match", match)
+                    .put("regex", cbRegex.isChecked)
+                    .put("ci", cbCase.isChecked)
+                    .put("text", query)
+                    .put("apps", org.json.JSONArray(selectedPkgs))
+                    .toString()
+                val summary = "${if (match == "exact") "Exact" else "Contains"}: $query • ${appsSummary(selectedLabels)}"
+                done(json, summary)
+                true
+            },
+            negativeText = "Cancel",
+            widthFraction = 0.90f,
+            forceFullWidth = true,
+            onReady = { ok -> bindOkToText(textBox, ok) },
+        )
+    }
+
+    /** Images 6–7: Screen Content trigger dialog with Exact match (replacing View id), Update Rate, and OK disabled when blank. */
+    private fun screenContentDialog(done: (String, String) -> Unit) {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var selectedPkgs = emptyList<String>()
+        var selectedLabels = emptyList<String>()
+        val appLabel = label("All applications", 15f, TEXT, true)
+        layout.addView(appSelectorRow(appLabel) {
+            showMultiAppPicker(selectedPkgs.toSet()) { pkgs, labels ->
+                selectedPkgs = pkgs; selectedLabels = labels
+                appLabel.text = appsSummary(labels)
+            }
+        })
+
+        val stateGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rOn = glassRadioButton("On Screen", true)
+        val rOff = glassRadioButton("Off Screen", false)
+        stateGroup.addView(rOn); stateGroup.addView(rOff)
+        layout.addView(stateGroup, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
+
+        layout.addView(label("Match Option", 12f, SECONDARY, true))
+        val matchGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rContains = glassRadioButton("Text content", true)
+        val rExact = glassRadioButton("Exact match", false)
+        matchGroup.addView(rContains); matchGroup.addView(rExact)
+        layout.addView(matchGroup, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
+
+        layout.addView(label("Text to match", 12f, CHOSEN, true))
+        val textBox = EditText(this).apply {
+            hint = "Text to match (* wildcards supported)"
+            setTextColor(TEXT); setHintTextColor(SECONDARY)
+            background = glass(14, Glass.WELL)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        layout.addView(textWithMagicRow(textBox), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+        layout.addView(label("* wildcards supported", 11f, SECONDARY).apply { setPadding(dp(4), dp(4), 0, dp(6)) })
+
+        val cbRegex = glassCheckBox("Enable regular expression matching", false)
+        val cbCase = glassCheckBox("Case insensitive", true)
+        layout.addView(cbRegex)
+        layout.addView(cbCase)
+
+        fun rateText(): String {
+            val ms = Store.readScreenUpdateRateMs(this)
+            return if (ms % 1000L == 0L) "${ms / 1000L}s" else "${ms / 1000.0}s"
+        }
+        val rateLink = label("Read Screen Update Rate (${rateText()})", 13f, CHOSEN, true).apply {
+            setPadding(dp(6), dp(10), dp(6), dp(4))
+            isClickable = true
+        }
+        rateLink.setOnClickListener {
+            val rates = listOf(100L to "0.1", 250L to "0.25", 500L to "0.5", 1000L to "1",
+                2000L to "2", 3000L to "3", 4000L to "4", 5000L to "5")
+            val cur = Store.readScreenUpdateRateMs(this)
+            showGlassPopup(
+                "Update Rate (Seconds)",
+                rates.map { (ms, lbl) ->
+                    PopupEntry(if (ms == cur) "✓  $lbl" else lbl, color = if (ms == cur) CHOSEN else TEXT) {
+                        Store.setReadScreenUpdateRateMs(this, ms)
+                        rateLink.text = "Read Screen Update Rate (${rateText()})"
+                    }
+                }
+            )
+        }
+        layout.addView(rateLink)
+
+        showGlassContentDialog(
             title = "Screen Content",
             content = ScrollView(this).apply { addView(layout) },
             positiveText = "OK",
             onPositive = {
                 val query = textBox.text.toString().trim()
-                if (query.isEmpty()) {
-                    toast("Enter text or view id to match")
-                    false
-                } else {
-                    val state = if (rOn.isChecked) "On" else "Off"
-                    val mode = if (rText.isChecked) "Text" else "ViewId"
-                    val flags = buildList {
-                        if (cbRegex.isChecked) add("regex")
-                        if (cbCase.isChecked) add("ci")
-                    }.joinToString(",")
-                    val encoded = "$state|$mode|$flags|$query"
-                    val summary = "$state Screen • $mode: $query"
-                    done(encoded, summary)
-                    true
-                }
+                if (query.isEmpty()) return@showGlassContentDialog false
+                val state = if (rOn.isChecked) "on" else "off"
+                val match = if (rExact.isChecked) "exact" else "contains"
+                val json = org.json.JSONObject()
+                    .put("state", state)
+                    .put("match", match)
+                    .put("regex", cbRegex.isChecked)
+                    .put("ci", cbCase.isChecked)
+                    .put("text", query)
+                    .put("apps", org.json.JSONArray(selectedPkgs))
+                    .toString()
+                val summary = "${if (state == "on") "On" else "Off"} Screen • ${if (match == "exact") "Exact" else "Text"}: $query"
+                done(json, summary)
+                true
             },
             negativeText = "Cancel",
             widthFraction = 0.90f,
             forceFullWidth = true,
+            onReady = { ok -> bindOkToText(textBox, ok) },
+        )
+    }
+
+    /** Image 8: UI Click trigger dialog (Click / Long click, app picker, content desc option, OK disabled when blank). */
+    private fun uiClickDialog(done: (String, String) -> Unit) {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        var selectedPkgs = emptyList<String>()
+        var selectedLabels = emptyList<String>()
+        val appLabel = label("All applications", 15f, TEXT, true)
+        layout.addView(appSelectorRow(appLabel) {
+            showMultiAppPicker(selectedPkgs.toSet()) { pkgs, labels ->
+                selectedPkgs = pkgs; selectedLabels = labels
+                appLabel.text = appsSummary(labels)
+            }
+        })
+
+        val clickGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rClick = glassRadioButton("Click", true)
+        val rLong = glassRadioButton("Long click", false)
+        clickGroup.addView(rClick); clickGroup.addView(rLong)
+        layout.addView(clickGroup, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
+
+        layout.addView(label("Text to match", 12f, CHOSEN, true))
+        val textBox = EditText(this).apply {
+            hint = "Button or item text (* wildcards)"
+            setTextColor(TEXT); setHintTextColor(SECONDARY)
+            background = glass(14, Glass.WELL)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        layout.addView(textWithMagicRow(textBox), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+        layout.addView(label("* wildcards supported", 11f, SECONDARY).apply { setPadding(dp(4), dp(4), 0, dp(6)) })
+
+        val cbRegex = glassCheckBox("Enable regular expression matching", false)
+        val cbCase = glassCheckBox("Case insensitive", true)
+        val cbDesc = glassCheckBox("Match content description text (eg. for images)", true)
+        layout.addView(cbRegex)
+        layout.addView(cbCase)
+        layout.addView(cbDesc)
+
+        showGlassContentDialog(
+            title = "UI Click",
+            content = ScrollView(this).apply { addView(layout) },
+            positiveText = "OK",
+            onPositive = {
+                val query = textBox.text.toString().trim()
+                if (query.isEmpty()) return@showGlassContentDialog false
+                val clickType = if (rLong.isChecked) "long" else "click"
+                val json = org.json.JSONObject()
+                    .put("clickType", clickType)
+                    .put("regex", cbRegex.isChecked)
+                    .put("ci", cbCase.isChecked)
+                    .put("desc", cbDesc.isChecked)
+                    .put("text", query)
+                    .put("apps", org.json.JSONArray(selectedPkgs))
+                    .toString()
+                val summary = "${if (clickType == "long") "Long click" else "Click"}: $query • ${appsSummary(selectedLabels)}"
+                done(json, summary)
+                true
+            },
+            negativeText = "Cancel",
+            widthFraction = 0.90f,
+            forceFullWidth = true,
+            onReady = { ok -> bindOkToText(textBox, ok) },
         )
     }
 
@@ -1058,12 +1453,78 @@ class EditActivity : Screen() {
         }
 
     private fun app(done: (String, String) -> Unit) {
-        val launchable = packageManager.queryIntentActivities(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
-            .distinctBy { it.first }.sortedBy { it.second.lowercase() }
-        val entries = launchable.map { (pkg, label) -> PopupEntry(label) { done(pkg, label) } }
-        showGlassPopup("Choose an app", entries)
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val loadingBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(24), dp(12), dp(24))
+            addView(android.widget.ProgressBar(this@EditActivity).apply {
+                isIndeterminate = true
+            }, LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(12) })
+            addView(label("Loading apps...", 15f, TEXT, true))
+        }
+        container.addView(loadingBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val dialog = showGlassContentDialog(
+            title = "Choose an app",
+            content = container,
+            negativeText = "Cancel",
+            widthFraction = 0.88f,
+            forceFullWidth = true,
+        )
+        Thread {
+            val loaded = packageManager.queryIntentActivities(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+            ).map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
+                .distinctBy { it.first }
+                .sortedBy { it.second.lowercase() }
+            runOnUiThread {
+                if (!dialog.isShowing) return@runOnUiThread
+                container.removeAllViews()
+                val search = EditText(this).apply {
+                    hint = "Search apps..."
+                    setTextColor(TEXT); setHintTextColor(SECONDARY)
+                    background = glass(14, Glass.WELL)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                val listBox = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, 0, dp(10), 0)
+                }
+                val sv = ScrollView(this).apply {
+                    scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+                    addView(listBox)
+                }
+                fun render(q: String) {
+                    listBox.removeAllViews()
+                    val query = q.trim().lowercase()
+                    val filtered = if (query.isEmpty()) loaded else loaded.filter {
+                        it.second.lowercase().contains(query) || it.first.lowercase().contains(query)
+                    }
+                    filtered.forEachIndexed { idx, (pkg, lbl) ->
+                        if (idx > 0) listBox.addView(View(this).apply {
+                            setBackgroundColor(DIVIDER)
+                            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1)
+                        })
+                        listBox.addView(label(lbl, 15f, TEXT, true).apply {
+                            setPadding(dp(10), dp(12), dp(10), dp(12))
+                            isClickable = true
+                            setOnClickListener {
+                                dialog.dismiss()
+                                done(pkg, lbl)
+                            }
+                        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                    }
+                }
+                search.addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                    override fun afterTextChanged(s: Editable?) = render(s?.toString() ?: "")
+                })
+                container.addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
+                container.addView(sv, LinearLayout.LayoutParams(MATCH_PARENT, dp(360)))
+                render("")
+            }
+        }.start()
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()

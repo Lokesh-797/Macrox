@@ -373,6 +373,7 @@ abstract class Screen : Activity() {
         onNeutral: ((Dialog) -> Unit)? = null,
         widthFraction: Float = 0.90f,
         forceFullWidth: Boolean = false,
+        onReady: ((TextView?) -> Unit)? = null,
     ): Dialog {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -389,6 +390,7 @@ abstract class Screen : Activity() {
         panel.addView(content, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             topMargin = dp(8)
         })
+        var positiveBtn: TextView? = null
         if (positiveText != null || negativeText != null || neutralText != null) {
             panel.addView(dividerView().apply {
                 (layoutParams as LinearLayout.LayoutParams).topMargin = dp(10)
@@ -418,18 +420,21 @@ abstract class Screen : Activity() {
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             }
             if (positiveText != null) {
-                row.addView(label(positiveText, 14f, CHOSEN, true).apply {
+                positiveBtn = label(positiveText, 14f, CHOSEN, true).apply {
                     gravity = Gravity.CENTER
                     setPadding(dp(10), dp(10), dp(10), dp(10))
                     isClickable = true
                     setOnClickListener {
+                        if (!isEnabled) return@setOnClickListener
                         val shouldClose = onPositive?.invoke(dialog) ?: true
                         if (shouldClose) dialog.dismiss()
                     }
-                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                }
+                row.addView(positiveBtn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             }
             panel.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
+        onReady?.invoke(positiveBtn)
         dialog.setContentView(panel)
         val w = if (forceFullWidth) (resources.displayMetrics.widthPixels * widthFraction).roundToInt()
         else measurePopupWidth(panel, minDp = 220, maxFraction = widthFraction)

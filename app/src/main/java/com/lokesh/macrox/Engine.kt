@@ -30,15 +30,20 @@ import java.util.Calendar
 object Engine {
     private val main = Handler(Looper.getMainLooper())
 
-    fun fire(context: Context, type: Trigger, matches: (Item) -> Boolean = { true }) {
+    fun fire(context: Context, type: Trigger, matches: (Item) -> Boolean = { true }) =
+        fireByType(context, type.name, matches)
+
+    fun fireByType(context: Context, typeName: String, matches: (Item) -> Boolean = { true }) {
         val c = context.applicationContext
         if (!Store.running(c)) return
         Store.load(c).filter { m ->
             m.enabled && m.triggers.any { t ->
-                t.enabled && t.type == type.name && matches(t) && t.constraints.all { holds(c, it) }
+                t.enabled && t.type == typeName && matches(t) && t.constraints.all { holds(c, it) }
             }
         }.forEach { run(c, it) }
     }
+
+    fun holdsCheck(c: Context, item: Item): Boolean = holds(c, item)
 
     fun run(c: Context, macro: Macro, checkConditions: Boolean = true) {
         if (checkConditions && !macro.conditions.filter { it.enabled }.all { holds(c, it) }) {
@@ -68,11 +73,38 @@ object Engine {
         main.postDelayed({ step(c, macro, index + 1) }, delay)
     }
 
-    private fun resolveVars(macro: Macro, text: String): String {
+    private fun resolveVars(macro: Macro, text: String): String =
+        resolveMagicText(null, macro, text)
+
+    /** Resolves Macrox dynamic variables (Image 5) plus macro local variables. */
+    fun resolveMagicText(c: Context?, macro: Macro?, text: String): String {
         var out = text
-        macro.variables.forEach { v ->
-            out = out.replace("{${v.name}}", v.value)
-        }
+        macro?.variables?.forEach { v -> out = out.replace("{${v.name}}", v.value) }
+        if (c == null || !out.contains('{')) return out
+        val cal = Calendar.getInstance()
+        val pkg = MacroAccessibilityService.lastForegroundPkg
+        val appName = try {
+            if (pkg.isNotEmpty()) c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, 0)).toString()
+            else ""
+        } catch (_: Exception) { "" }
+        val clip = try {
+            c.getSystemService(ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+        } catch (_: Exception) { "" }
+        val map = mapOf(
+            "{battery}" to battery(c).toString(),
+            "{power_state}" to if (charging(c)) "On" else "Off",
+            "{foreground_app_package}" to pkg,
+            "{foreground_app_name}" to appName,
+            "{clipboard}" to clip,
+            "{hour}" to "%02d".format(cal.get(Calendar.HOUR_OF_DAY)),
+            "{minute}" to "%02d".format(cal.get(Calendar.MINUTE)),
+            "{second}" to "%02d".format(cal.get(Calendar.SECOND)),
+            "{day_of_month}" to "%02d".format(cal.get(Calendar.DAY_OF_MONTH)),
+            "{month}" to "%02d".format(cal.get(Calendar.MONTH) + 1),
+            "{year}" to cal.get(Calendar.YEAR).toString(),
+            "{day_of_week}" to java.text.SimpleDateFormat("EEEE", java.util.Locale.US).format(cal.time),
+        )
+        map.forEach { (k, v) -> if (out.contains(k)) out = out.replace(k, v) }
         return out
     }
 

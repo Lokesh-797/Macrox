@@ -455,6 +455,10 @@ object Store {
     fun bankingSafeMode(c: Context) = prefs(c).getBoolean("banking_safe_mode", true)
     fun setBankingSafeMode(c: Context, on: Boolean) = prefs(c).edit().putBoolean("banking_safe_mode", on).apply()
 
+    /** Screen Content trigger poll/throttle rate in milliseconds (default 1000ms = 1s). */
+    fun readScreenUpdateRateMs(c: Context): Long = prefs(c).getLong("screen_update_rate_ms", 1000L)
+    fun setReadScreenUpdateRateMs(c: Context, ms: Long) = prefs(c).edit().putLong("screen_update_rate_ms", ms).apply()
+
     fun log(c: Context): List<String> = prefs(c).getString("log", "")!!.split('\n').filter { it.isNotEmpty() }
     @Synchronized
     fun addLog(c: Context, line: String) {
