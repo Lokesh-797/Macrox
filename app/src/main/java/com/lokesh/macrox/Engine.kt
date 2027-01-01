@@ -115,23 +115,74 @@ object Engine {
         }
     }
 
+    private fun postNotification(c: Context, title: String, text: String, id: Int) {
+        val nm = c.getSystemService(NotificationManager::class.java)
+        check(nm.areNotificationsEnabled()) { "Enable Notifications in Settings" }
+        val channel = NotificationChannel("macrox_alerts", "Macro alerts", NotificationManager.IMPORTANCE_HIGH).apply {
+            enableVibration(true)
+            setShowBadge(true)
+        }
+        nm.createNotificationChannel(channel)
+        nm.notify(
+            id,
+            Notification.Builder(c, "macrox_alerts")
+                .setSmallIcon(R.drawable.ic_macros)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(Notification.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .build()
+        )
+    }
+
     private fun perform(c: Context, macro: Macro, item: Item) {
         val audio = c.getSystemService(AudioManager::class.java)
         val act = Action.values().firstOrNull { it.name == item.type }
         if (act == null) {
-            val title = Catalog.actionTitle(item.type)
-            Store.addLog(c, "${macro.name}: '$title' logged (system API pending)")
+            when (item.type) {
+                "ACT_DISPLAY_DIALOG" -> {
+                    val raw = resolveVars(macro, item.value)
+                    val parts = raw.split("||", limit = 2)
+                    val dlgTitle = if (parts.size == 2) parts[0].ifBlank { macro.name } else macro.name
+                    val dlgMsg = if (parts.size == 2) parts[1] else raw
+                    try {
+                        val i = Intent(c, DialogActivity::class.java)
+                            .putExtra("title", dlgTitle)
+                            .putExtra("message", dlgMsg)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                        c.startActivity(i)
+                    } catch (_: Exception) {
+                        postNotification(c, dlgTitle, dlgMsg, item.hashCode())
+                    }
+                }
+                "ACT_BUBBLE_NOTIF" -> {
+                    val text = resolveVars(macro, item.value).ifBlank { macro.name }
+                    postNotification(c, macro.name.ifBlank { "Macrox" }, text, ("bubble_" + text).hashCode())
+                }
+                "ACT_CLEAR_NOTIFS" -> c.getSystemService(NotificationManager::class.java).cancelAll()
+                "ACT_HOME" -> c.startActivity(
+                    Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                "ACT_SHARE_TEXT" -> {
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, resolveVars(macro, item.value))
+                    }
+                    c.startActivity(Intent.createChooser(share, "Share").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+                "ACT_CLEAR_LOG" -> Store.clearLog(c)
+                "ACT_OPEN_LOG" -> c.startActivity(Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                else -> {
+                    val title = Catalog.actionTitle(item.type)
+                    Store.addLog(c, "${macro.name}: '$title' logged (system API pending)")
+                }
+            }
             return
         }
         when (act) {
             Action.NOTIFY -> {
-                val text = resolveVars(macro, item.value)
-                val nm = c.getSystemService(NotificationManager::class.java)
-                check(nm.areNotificationsEnabled()) { "Enable Notifications in Settings" }
-                nm.createNotificationChannel(NotificationChannel("actions", "Macro messages", NotificationManager.IMPORTANCE_HIGH))
-                nm.notify(text.hashCode(), Notification.Builder(c, "actions")
-                    .setSmallIcon(R.drawable.ic_macros).setContentTitle("Macrox").setContentText(text)
-                    .setAutoCancel(true).build())
+                val text = resolveVars(macro, item.value).ifBlank { macro.name }
+                postNotification(c, "Macrox", text, text.hashCode())
             }
             Action.TOAST -> Toast.makeText(c, resolveVars(macro, item.value), Toast.LENGTH_LONG).show()
             Action.SPEAK -> speak(c, resolveVars(macro, item.value))

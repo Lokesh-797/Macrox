@@ -50,6 +50,12 @@
             </intent-filter>
         </activity>
         <activity android:name=".EditActivity" android:exported="false" />
+        <activity
+            android:name=".DialogActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <provider
             android:name=".MacroxFileProvider"
             android:authorities="${applicationId}.fileprovider"

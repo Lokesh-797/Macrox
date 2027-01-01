@@ -116,7 +116,7 @@ abstract class Screen : Activity() {
         bar?.let { root.removeView(it) }
         bar = bottomBar()?.also {
             root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                setMargins(dp(12), dp(6), dp(12), dp(10))
+                setMargins(dp(12), dp(4), dp(12), dp(8))
             })
         }
         scroll.post { scroll.scrollTo(0, position) }

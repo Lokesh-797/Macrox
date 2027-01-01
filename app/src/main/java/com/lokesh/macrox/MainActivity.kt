@@ -599,8 +599,8 @@ class MainActivity : Screen() {
         }
 
     override fun bottomBar(): View = LinearLayout(this).apply {
-        background = glass(24, Glass.PANEL)
-        setPadding(dp(6), dp(6), dp(6), dp(6))
+        background = glass(22, Glass.PANEL)
+        setPadding(dp(5), dp(4), dp(5), dp(4))
         listOf("Macros" to R.drawable.ic_macros, "Log" to R.drawable.ic_log, "Settings" to R.drawable.ic_settings)
             .forEachIndexed { index, (name, res) ->
                 val active = index == tab
@@ -608,16 +608,16 @@ class MainActivity : Screen() {
                 addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    setPadding(dp(6), dp(8), dp(6), dp(8))
-                    if (active) background = glass(18, Glass.KEY, lit = false)
+                    setPadding(dp(6), dp(5), dp(6), dp(5))
+                    if (active) background = glass(16, Glass.KEY, lit = false)
                     isClickable = true
                     isFocusable = true
-                    addView(icon(res, color, 22))
-                    addView(label(name, 11f, color, active).apply {
+                    addView(icon(res, color, 20))
+                    addView(label(name, 10.5f, color, active).apply {
                         gravity = Gravity.CENTER
                         maxLines = 1
                     }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-                        topMargin = dp(3)
+                        topMargin = dp(2)
                     })
                     setOnClickListener { tab = index; rebuild() }
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {

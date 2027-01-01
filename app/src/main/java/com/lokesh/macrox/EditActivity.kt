@@ -605,8 +605,14 @@ class EditActivity : Screen() {
             background = glass(14, Glass.WELL)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
-        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val sv = ScrollView(this).apply { addView(body) }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, dp(10), 0)
+        }
+        val sv = ScrollView(this).apply {
+            scrollbarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+            addView(body)
+        }
         container.addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
         container.addView(sv, LinearLayout.LayoutParams(MATCH_PARENT, dp(420)))
 
@@ -740,21 +746,168 @@ class EditActivity : Screen() {
         )
     }
 
-    private fun ask(choice: Choice, done: (String, String) -> Unit) {
-        when (choice.input) {
-            Input.NONE -> done("", "")
-            Input.TIME -> time(choice.title) { done(it, "") }
-            Input.DAY_TIME -> dayTimeDialog(done)
-            Input.TIME_RANGE -> time("From") { from -> time("To") { to -> done("$from-$to", "") } }
-            Input.PERCENT -> number(choice.title, "0 to 100", 0..100) { done(it, "") }
-            Input.DURATION -> durationDialog(done)
-            Input.TEXT -> text(choice.title, "Use {varName} for local variables", InputType.TYPE_CLASS_TEXT) { done(it, "") }
-            Input.POINT -> pointDialog(done)
-            Input.PIN -> text("PIN Unlock (optional)", "4–8 digits (redacted in logs)",
-                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD) { done(it, "PIN configured") }
-            Input.VAR -> varActionDialog(done)
-            Input.APP -> app(done)
+    /** Checks if a required system permission is enabled BEFORE adding the item. */
+    private fun ensurePermissionFor(choice: Choice, onAllowed: () -> Unit) {
+        val own = android.net.Uri.parse("package:$packageName")
+        val nm = getSystemService(android.app.NotificationManager::class.java)
+        val missing: Pair<String, Intent>? = when {
+            choice.needsAccessibility && !MacroAccessibilityService.isEnabled(this) ->
+                "Macrox Accessibility (optional — keep OFF for strict banking/UPI apps)" to
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            choice.type in setOf(Action.NOTIFY.name, "ACT_BUBBLE_NOTIF") && !nm.areNotificationsEnabled() ->
+                "Notifications permission" to
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            choice.type == Action.BRIGHTNESS.name && !Settings.System.canWrite(this) ->
+                "Modify system settings permission" to
+                    Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, own)
+            choice.type in setOf(Action.SOUND.name, Action.RING_VIBRATE.name, Action.SILENT.name, "ACT_DND") &&
+                !nm.isNotificationPolicyAccessGranted ->
+                "Do Not Disturb access" to
+                    Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+            choice.type in setOf(Action.OPEN_APP.name, Action.OPEN_URL.name) && !Settings.canDrawOverlays(this) ->
+                "Display over other apps (needed to open apps/links from background)" to
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, own)
+            else -> null
         }
+        if (missing == null) {
+            onAllowed()
+            return
+        }
+        val (desc, settingsIntent) = missing
+        showGlassConfirm(
+            title = "Permission Required",
+            message = "${choice.title} needs $desc.\nEnable it first so this macro works properly.",
+            confirmText = "Open Settings",
+            confirmColor = CHOSEN,
+        ) {
+            try { startActivity(settingsIntent) } catch (_: Exception) {
+                toast("Open Settings to enable this permission")
+            }
+        }
+    }
+
+    private fun ask(choice: Choice, done: (String, String) -> Unit) {
+        ensurePermissionFor(choice) {
+            when (choice.type) {
+                "TRG_SCREEN_CONTENT" -> screenContentDialog(done)
+                "ACT_DISPLAY_DIALOG" -> displayDialogConfig(done)
+                else -> when (choice.input) {
+                    Input.NONE -> done("", "")
+                    Input.TIME -> time(choice.title) { done(it, "") }
+                    Input.DAY_TIME -> dayTimeDialog(done)
+                    Input.TIME_RANGE -> time("From") { from -> time("To") { to -> done("$from-$to", "") } }
+                    Input.PERCENT -> number(choice.title, "0 to 100", 0..100) { done(it, "") }
+                    Input.DURATION -> durationDialog(done)
+                    Input.TEXT -> text(choice.title, "Use {varName} for local variables", InputType.TYPE_CLASS_TEXT) { done(it, "") }
+                    Input.POINT -> pointDialog(done)
+                    Input.PIN -> text("PIN Unlock (optional)", "4–8 digits (redacted in logs)",
+                        InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD) { done(it, "PIN configured") }
+                    Input.VAR -> varActionDialog(done)
+                    Input.APP -> app(done)
+                }
+            }
+        }
+    }
+
+    /** Rich Screen Content trigger dialog matching reference Image 4 in Macrox dark glass style. */
+    private fun screenContentDialog(done: (String, String) -> Unit) {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        layout.addView(label("State", 12f, SECONDARY, true))
+        val stateGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rOn = glassRadioButton("On Screen", true)
+        val rOff = glassRadioButton("Off Screen", false)
+        stateGroup.addView(rOn); stateGroup.addView(rOff)
+        layout.addView(stateGroup, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        layout.addView(label("Match Option", 12f, SECONDARY, true))
+        val matchGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+        val rText = glassRadioButton("Text content", true)
+        val rViewId = glassRadioButton("View id", false)
+        matchGroup.addView(rText); matchGroup.addView(rViewId)
+        layout.addView(matchGroup, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        val textBox = EditText(this).apply {
+            hint = "Text to match (* wildcards supported)"
+            setTextColor(TEXT); setHintTextColor(SECONDARY)
+            background = glass(14, Glass.WELL)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        layout.addView(textBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+
+        val cbRegex = glassCheckBox("Enable regular expression matching", false)
+        val cbCase = glassCheckBox("Case insensitive", true)
+        layout.addView(cbRegex)
+        layout.addView(cbCase)
+
+        showGlassContentDialog(
+            title = "Screen Content",
+            content = ScrollView(this).apply { addView(layout) },
+            positiveText = "OK",
+            onPositive = {
+                val query = textBox.text.toString().trim()
+                if (query.isEmpty()) {
+                    toast("Enter text or view id to match")
+                    false
+                } else {
+                    val state = if (rOn.isChecked) "On" else "Off"
+                    val mode = if (rText.isChecked) "Text" else "ViewId"
+                    val flags = buildList {
+                        if (cbRegex.isChecked) add("regex")
+                        if (cbCase.isChecked) add("ci")
+                    }.joinToString(",")
+                    val encoded = "$state|$mode|$flags|$query"
+                    val summary = "$state Screen • $mode: $query"
+                    done(encoded, summary)
+                    true
+                }
+            },
+            negativeText = "Cancel",
+            widthFraction = 0.90f,
+            forceFullWidth = true,
+        )
+    }
+
+    /** Clean Title + Message dialog for Display Dialog action. */
+    private fun displayDialogConfig(done: (String, String) -> Unit) {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val titleBox = EditText(this).apply {
+            hint = "Dialog title (optional)"
+            setTextColor(TEXT); setHintTextColor(SECONDARY)
+            background = glass(14, Glass.WELL)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val msgBox = EditText(this).apply {
+            hint = "Message (use {varName} for variables)"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+            gravity = Gravity.TOP or Gravity.START
+            setTextColor(TEXT); setHintTextColor(SECONDARY)
+            background = glass(14, Glass.WELL)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        layout.addView(titleBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        layout.addView(msgBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        showGlassContentDialog(
+            title = "Display Dialog",
+            content = layout,
+            positiveText = "OK",
+            onPositive = {
+                val t = titleBox.text.toString().trim()
+                val m = msgBox.text.toString().trim()
+                if (m.isEmpty()) {
+                    toast("Enter a message")
+                    false
+                } else {
+                    val value = if (t.isNotEmpty()) "$t||$m" else m
+                    val summary = if (t.isNotEmpty()) "$t: $m" else m
+                    done(value, summary)
+                    true
+                }
+            },
+            negativeText = "Cancel",
+            widthFraction = 0.88f,
+            forceFullWidth = true,
+        )
     }
 
     private fun dayTimeDialog(done: (String, String) -> Unit) {
