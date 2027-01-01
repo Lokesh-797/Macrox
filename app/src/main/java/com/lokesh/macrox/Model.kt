@@ -110,6 +110,14 @@ data class Item(
             }
         }
 
+    fun deepCopy(): Item = Item(
+        type = type,
+        value = value,
+        label = label,
+        enabled = enabled,
+        constraints = constraints.map { it.deepCopy() }.toMutableList(),
+    )
+
     companion object {
         fun from(o: JSONObject): Item {
             val cArr = o.optJSONArray("constraints")
@@ -133,23 +141,47 @@ class Macro(
     val conditions: MutableList<Item> = mutableListOf(),
     val actions: MutableList<Item> = mutableListOf(),
     val variables: MutableList<LocalVar> = mutableListOf(),
+    var category: String = Store.DEFAULT_CATEGORY,
+    var createdAt: Long = System.currentTimeMillis(),
 ) {
-    fun json(): JSONObject = JSONObject().put("id", id).put("name", name).put("enabled", enabled)
+    fun cloneCopy(newId: Long = System.currentTimeMillis()): Macro = Macro(
+        id = newId,
+        name = if (name.isBlank()) "Macro (copy)" else "$name (copy)",
+        enabled = enabled,
+        triggers = triggers.map { it.deepCopy() }.toMutableList(),
+        conditions = conditions.map { it.deepCopy() }.toMutableList(),
+        actions = actions.map { it.deepCopy() }.toMutableList(),
+        variables = variables.map { LocalVar(it.name, it.value) }.toMutableList(),
+        category = category,
+        createdAt = newId,
+    )
+
+    fun json(): JSONObject = JSONObject()
+        .put("id", id)
+        .put("name", name)
+        .put("enabled", enabled)
+        .put("category", category)
+        .put("createdAt", createdAt)
         .put("triggers", JSONArray(triggers.map { it.json() }))
         .put("conditions", JSONArray(conditions.map { it.json() }))
         .put("actions", JSONArray(actions.map { it.json() }))
         .put("variables", JSONArray(variables.map { it.json() }))
 
     companion object {
-        fun from(o: JSONObject) = Macro(
-            id = o.getLong("id"),
-            name = o.getString("name"),
-            enabled = o.getBoolean("enabled"),
-            triggers = items(o, "triggers"),
-            conditions = items(o, "conditions"),
-            actions = items(o, "actions"),
-            variables = vars(o, "variables"),
-        )
+        fun from(o: JSONObject): Macro {
+            val id = o.getLong("id")
+            return Macro(
+                id = id,
+                name = o.getString("name"),
+                enabled = o.optBoolean("enabled", true),
+                triggers = items(o, "triggers"),
+                conditions = items(o, "conditions"),
+                actions = items(o, "actions"),
+                variables = vars(o, "variables"),
+                category = o.optString("category", Store.DEFAULT_CATEGORY).ifBlank { Store.DEFAULT_CATEGORY },
+                createdAt = o.optLong("createdAt", id),
+            )
+        }
         private fun items(o: JSONObject, key: String): MutableList<Item> {
             val a = o.optJSONArray(key) ?: return mutableListOf()
             return MutableList(a.length()) { Item.from(a.getJSONObject(it)) }
@@ -240,6 +272,30 @@ object DurationSpec {
 }
 
 object Store {
+    const val DEFAULT_CATEGORY = "Uncategorised"
+    val BUILTIN_CATEGORIES = listOf(
+        "Uncategorised",
+        "Config",
+        "Entertainment",
+        "Gaming",
+        "Music & Audio",
+        "Security",
+        "Utilities",
+    )
+
+    // In-memory clipboard for trigger/action/constraint Copy & Paste
+    @Volatile
+    var copiedKind: String? = null
+    @Volatile
+    var copiedItem: Item? = null
+
+    fun copyItem(kind: String, item: Item) {
+        copiedKind = kind
+        copiedItem = item.deepCopy()
+    }
+
+    fun hasCopied(kind: String): Boolean = copiedKind == kind && copiedItem != null
+
     private fun prefs(c: Context) = c.getSharedPreferences("macrox", Context.MODE_PRIVATE)
 
     fun load(c: Context): List<Macro> {
@@ -247,17 +303,77 @@ object Store {
         return List(a.length()) { Macro.from(a.getJSONObject(it)) }
     }
 
-    private fun save(c: Context, macros: List<Macro>) =
+    fun saveAll(c: Context, macros: List<Macro>) =
         prefs(c).edit().putString("macros", JSONArray(macros.map { it.json() }).toString()).apply()
 
     fun put(c: Context, macro: Macro) {
         val all = load(c).toMutableList()
         val at = all.indexOfFirst { it.id == macro.id }
         if (at < 0) all.add(macro) else all[at] = macro
-        save(c, all)
+        saveAll(c, all)
     }
 
-    fun delete(c: Context, id: Long) = save(c, load(c).filter { it.id != id })
+    fun delete(c: Context, id: Long) = saveAll(c, load(c).filter { it.id != id })
+
+    fun categories(c: Context): List<String> {
+        val saved = prefs(c).getStringSet("custom_categories", emptySet()) ?: emptySet()
+        return (BUILTIN_CATEGORIES + saved.filter { it.isNotBlank() }.sortedBy { it.lowercase() }).distinct()
+    }
+
+    fun addCategory(c: Context, raw: String): String? {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return null
+        val existing = categories(c).firstOrNull { it.equals(clean, ignoreCase = true) }
+        if (existing != null) return existing
+        val saved = (prefs(c).getStringSet("custom_categories", emptySet()) ?: emptySet()).toMutableSet()
+        saved.add(clean)
+        prefs(c).edit().putStringSet("custom_categories", saved).apply()
+        return clean
+    }
+
+    fun sortMode(c: Context): String = prefs(c).getString("sort_mode", "date") ?: "date"
+    fun setSortMode(c: Context, mode: String) = prefs(c).edit().putString("sort_mode", mode).apply()
+
+    fun exportMacrosJson(macros: List<Macro>): String =
+        if (macros.size == 1) macros[0].json().toString(2)
+        else JSONArray(macros.map { it.json() }).toString(2)
+
+    /** Imports either a single macro JSON object or a JSON array of macros. Returns count imported. */
+    fun importMacrosFromJson(c: Context, raw: String): Int {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return 0
+        val incoming = mutableListOf<Macro>()
+        if (trimmed.startsWith("[")) {
+            val arr = JSONArray(trimmed)
+            for (i in 0 until arr.length()) {
+                incoming.add(Macro.from(arr.getJSONObject(i)))
+            }
+        } else {
+            val obj = JSONObject(trimmed)
+            val arr = obj.optJSONArray("macros")
+            if (arr != null) {
+                for (i in 0 until arr.length()) incoming.add(Macro.from(arr.getJSONObject(i)))
+            } else {
+                incoming.add(Macro.from(obj))
+            }
+        }
+        if (incoming.isEmpty()) return 0
+        val existing = load(c).toMutableList()
+        val usedIds = existing.map { it.id }.toMutableSet()
+        var stamp = System.currentTimeMillis()
+        incoming.forEach { m ->
+            if (m.category.isNotBlank()) addCategory(c, m.category)
+            if (m.id in usedIds) {
+                while (stamp in usedIds) stamp++
+                m.id = stamp++
+                m.createdAt = m.id
+            }
+            usedIds.add(m.id)
+            existing.add(m)
+        }
+        saveAll(c, existing)
+        return incoming.size
+    }
 
     fun running(c: Context) = prefs(c).getBoolean("running", true)
     fun setRunning(c: Context, on: Boolean) = prefs(c).edit().putBoolean("running", on).apply()

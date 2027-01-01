@@ -1,7 +1,7 @@
 package com.lokesh.macrox
 
 import android.Manifest
-import android.app.AlertDialog
+import android.app.Activity
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,13 +10,27 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
 
 class MainActivity : Screen() {
     private var tab = 0
+    private var searchOpen = false
+    private var searchQuery = ""
+    private var pendingExportJson: String? = null
+
+    private val REQ_IMPORT_FILE = 101
+    private val REQ_EXPORT_FILE = 102
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,27 +51,355 @@ class MainActivity : Screen() {
         rebuild()
     }
 
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != Activity.RESULT_OK || data?.data == null) return
+        val uri = data.data ?: return
+        when (requestCode) {
+            REQ_IMPORT_FILE -> {
+                try {
+                    val raw = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                    val count = Store.importMacrosFromJson(this, raw)
+                    MacroService.schedule(this)
+                    toast(if (count > 0) "Imported $count macro(s)" else "No macros found in file")
+                    rebuild()
+                } catch (e: Exception) {
+                    toast("Import failed: ${e.message ?: "invalid JSON"}")
+                }
+            }
+            REQ_EXPORT_FILE -> {
+                val json = pendingExportJson ?: return
+                try {
+                    contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    toast("Exported successfully")
+                } catch (e: Exception) {
+                    toast("Export failed: ${e.message ?: "error"}")
+                } finally {
+                    pendingExportJson = null
+                }
+            }
+        }
+    }
+
+    override fun floatingButton(): View? = if (tab == 0) {
+        smallFloatingTile("+ Add macro", primary = true) { edit(0) }
+    } else null
+
     override fun content() = when (tab) {
         0 -> macros()
         1 -> log()
         else -> settings()
     }
 
+    private fun sortedMacros(all: List<Macro>): List<Macro> = when (Store.sortMode(this)) {
+        "name" -> all.sortedBy { it.name.lowercase() }
+        "category" -> all.sortedWith(compareBy({ it.category.lowercase() }, { it.name.lowercase() }))
+        "enabled" -> all.sortedWith(compareByDescending<Macro> { it.enabled }.thenBy { it.name.lowercase() })
+        else -> all.sortedByDescending { it.createdAt }
+    }
+
     private fun macros() {
-        header("Macros")
-        val all = Store.load(this)
-        if (all.isEmpty()) card { note("No macros yet. A macro does its actions when one of its triggers happens.") }
-        else card {
-            all.forEach { m ->
-                val triggers = m.triggers.joinToString(", ") { describe(it, Trigger.values().firstOrNull { t -> t.name == it.type }?.title) }
-                entry(m.name, triggers, switch(m.enabled) { on ->
-                    m.enabled = on
-                    Store.put(this@MainActivity, m)
-                    MacroService.schedule(this@MainActivity)
-                }) { edit(m.id) }
+        // Header row: "Macros" title + master toggle + search icon + 3-dot menu
+        list.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(10), dp(2), dp(8))
+            addView(label("Macros", 26f, TEXT, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(switch(Store.running(this@MainActivity)) { on ->
+                Store.setRunning(this@MainActivity, on)
+                MacroService.sync(this@MainActivity)
+            })
+            addView(icon(android.R.drawable.ic_menu_search, if (searchOpen) CHOSEN else TEXT, 22).apply {
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                layoutParams = LinearLayout.LayoutParams(dp(42), dp(38))
+                isClickable = true
+                setOnClickListener {
+                    searchOpen = !searchOpen
+                    if (!searchOpen) searchQuery = ""
+                    rebuild()
+                }
+            })
+            val dots = label("⋮", 24f, TEXT, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(10), dp(4), dp(8), dp(4))
+                isClickable = true
+                isFocusable = true
             }
+            dots.setOnClickListener { showMacrosHeaderMenu(dots) }
+            addView(dots)
+        })
+
+        // Inline search bar when toggled on
+        val resultsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun renderList() {
+            resultsBox.removeAllViews()
+            val all = sortedMacros(Store.load(this))
+            val q = searchQuery.trim().lowercase()
+            val filtered = if (q.isEmpty()) all else all.filter { m ->
+                m.name.lowercase().contains(q) ||
+                    m.category.lowercase().contains(q) ||
+                    m.triggers.any { it.type.lowercase().contains(q) || it.label.lowercase().contains(q) }
+            }
+            if (filtered.isEmpty()) {
+                resultsBox.addSpaced(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = glass(22, Glass.PANEL)
+                    setPadding(dp(14), dp(14), dp(14), dp(14))
+                    note(
+                        if (all.isEmpty()) "No macros yet. Tap '+ Add macro' to create one."
+                        else "No macros match '$searchQuery'."
+                    )
+                }, 8)
+                return
+            }
+            val cardBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = glass(22, Glass.PANEL)
+                setPadding(dp(12), dp(8), dp(12), dp(12))
+            }
+            filtered.forEach { m ->
+                val triggers = m.triggers.joinToString(", ") {
+                    describe(it, Trigger.values().firstOrNull { t -> t.name == it.type }?.title)
+                }
+                val summary = if (triggers.isNotEmpty()) "${m.category}  •  $triggers" else m.category
+                val rightBox = LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(switch(m.enabled) { on ->
+                        m.enabled = on
+                        Store.put(this@MainActivity, m)
+                        MacroService.schedule(this@MainActivity)
+                    })
+                    val rowDots = label("⋮", 22f, SECONDARY, true).apply {
+                        gravity = Gravity.CENTER
+                        setPadding(dp(10), dp(4), dp(6), dp(4))
+                        isClickable = true
+                        isFocusable = true
+                    }
+                    rowDots.setOnClickListener { showMacroRowMenu(rowDots, m) }
+                    addView(rowDots)
+                }
+                cardBox.entry(m.name, summary, rightBox) { edit(m.id) }
+            }
+            resultsBox.addSpaced(cardBox, 8)
         }
-        list.addSpaced(button("+  New macro", primary = true) { edit(0) }, 16)
+
+        if (searchOpen) {
+            val searchBox = EditText(this).apply {
+                hint = "Search macros or category..."
+                setText(searchQuery)
+                setSelection(searchQuery.length)
+                setTextColor(TEXT)
+                setHintTextColor(SECONDARY)
+                background = glass(16, Glass.WELL)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                addTextChangedListener(object : TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                    override fun afterTextChanged(s: Editable?) {
+                        searchQuery = s?.toString() ?: ""
+                        renderList()
+                    }
+                })
+            }
+            list.addSpaced(searchBox, 4)
+        }
+
+        list.addView(resultsBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        renderList()
+    }
+
+    private fun showMacrosHeaderMenu(anchor: View) {
+        val all = Store.load(this)
+        val anyEnabled = all.any { it.enabled }
+        val entries = listOf(
+            PopupEntry(
+                title = if (anyEnabled) "Disable all macros" else "Enable all macros",
+                enabled = all.isNotEmpty()
+            ) {
+                val target = !anyEnabled
+                val updated = all.onEach { it.enabled = target }
+                Store.saveAll(this, updated)
+                MacroService.schedule(this)
+                toast(if (target) "All macros enabled" else "All macros disabled")
+                rebuild()
+            },
+            PopupEntry("Import macros") { showImportDialog() },
+            PopupEntry("Export macros", enabled = all.isNotEmpty()) {
+                showSelectMacrosDialog("Export Macros", all, "Export") { chosen ->
+                    val json = Store.exportMacrosJson(chosen)
+                    pendingExportJson = json
+                    val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_TITLE, if (chosen.size == 1) "${chosen[0].name}.json" else "macrox-macros.json")
+                    }
+                    try {
+                        startActivityForResult(intent, REQ_EXPORT_FILE)
+                    } catch (_: Exception) {
+                        shareMacros(chosen)
+                    }
+                }
+            },
+            PopupEntry("Share macros", enabled = all.isNotEmpty()) {
+                showSelectMacrosDialog("Share Macros", all, "Share") { chosen ->
+                    shareMacros(chosen)
+                }
+            },
+            PopupEntry("Sort") { showSortPopup() },
+        )
+        showAnchoredGlassMenu(anchor, entries)
+    }
+
+    private fun showMacroRowMenu(anchor: View, m: Macro) {
+        val entries = listOf(
+            PopupEntry("Edit") { edit(m.id) },
+            PopupEntry("Select category") {
+                showCategoryPicker(m.category) { picked ->
+                    m.category = picked
+                    Store.put(this, m)
+                    toast("Category: $picked")
+                    rebuild()
+                }
+            },
+            PopupEntry("Share macro") { shareMacros(listOf(m)) },
+            PopupEntry("Clone macro") {
+                val copy = m.cloneCopy()
+                Store.put(this, copy)
+                MacroService.schedule(this)
+                toast("Cloned as '${copy.name}'")
+                rebuild()
+            },
+            PopupEntry("Delete macro", color = DANGER) {
+                showGlassConfirm("Delete macro", "Delete '${m.name}'?", "Delete", DANGER) {
+                    Store.delete(this, m.id)
+                    MacroService.schedule(this)
+                    rebuild()
+                }
+            },
+            PopupEntry("Test macro", enabled = m.actions.isNotEmpty()) {
+                Engine.run(this, m, false)
+            },
+            PopupEntry(if (m.enabled) "Disable" else "Enable", color = if (m.enabled) SECONDARY else CHOSEN) {
+                m.enabled = !m.enabled
+                Store.put(this, m)
+                MacroService.schedule(this)
+                rebuild()
+            },
+        )
+        showAnchoredGlassMenu(anchor, entries)
+    }
+
+    private fun showSortPopup() {
+        val current = Store.sortMode(this)
+        val modes = listOf(
+            "name" to "By name (A–Z)",
+            "date" to "By date added",
+            "category" to "By category",
+            "enabled" to "Enabled first",
+        )
+        showGlassPopup(
+            title = "Sort Macros",
+            entries = modes.map { (key, title) ->
+                PopupEntry(
+                    title = if (key == current) "✓  $title" else title,
+                    color = if (key == current) CHOSEN else TEXT,
+                ) {
+                    Store.setSortMode(this, key)
+                    rebuild()
+                }
+            }
+        )
+    }
+
+    private fun showImportDialog() {
+        showGlassPopup(
+            title = "Import Macros",
+            entries = listOf(
+                PopupEntry("Pick JSON file") {
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    try {
+                        startActivityForResult(intent, REQ_IMPORT_FILE)
+                    } catch (_: Exception) {
+                        toast("No file picker available")
+                    }
+                },
+                PopupEntry("Paste JSON (single / multiple)") {
+                    val box = EditText(this).apply {
+                        hint = "Paste macro JSON object {...} or array [...]"
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        minLines = 5
+                        gravity = Gravity.TOP or Gravity.START
+                        setTextColor(TEXT)
+                        setHintTextColor(SECONDARY)
+                        background = glass(14, Glass.WELL)
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                    }
+                    showGlassContentDialog(
+                        title = "Paste Macro JSON",
+                        content = box,
+                        positiveText = "Import",
+                        onPositive = {
+                            try {
+                                val count = Store.importMacrosFromJson(this, box.text.toString())
+                                MacroService.schedule(this)
+                                toast(if (count > 0) "Imported $count macro(s)" else "Nothing imported")
+                                rebuild()
+                                true
+                            } catch (e: Exception) {
+                                toast("Invalid JSON: ${e.message ?: "error"}")
+                                false
+                            }
+                        },
+                        negativeText = "Cancel",
+                    )
+                },
+            )
+        )
+    }
+
+    private fun showSelectMacrosDialog(title: String, macros: List<Macro>, actionLabel: String, onDone: (List<Macro>) -> Unit) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val checks = macros.map { m ->
+            CheckBox(this).apply {
+                text = "${m.name} (${m.category})"
+                isChecked = true
+                setTextColor(TEXT)
+                tag = m
+            }.also { box.addView(it) }
+        }
+        val sv = ScrollView(this).apply { addView(box) }
+        showGlassContentDialog(
+            title = title,
+            content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(sv, LinearLayout.LayoutParams(MATCH_PARENT, if (macros.size > 7) dp(320) else WRAP_CONTENT))
+            },
+            positiveText = actionLabel,
+            onPositive = {
+                val chosen = checks.filter { it.isChecked }.map { it.tag as Macro }
+                if (chosen.isEmpty()) {
+                    toast("Select at least one macro")
+                    false
+                } else {
+                    onDone(chosen)
+                    true
+                }
+            },
+            negativeText = "Cancel",
+        )
+    }
+
+    private fun shareMacros(macros: List<Macro>) {
+        val json = Store.exportMacrosJson(macros)
+        val subject = if (macros.size == 1) "Macrox: ${macros[0].name}" else "Macrox: ${macros.size} macros"
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, subject)
+            putExtra(Intent.EXTRA_TEXT, json)
+        }
+        startActivity(Intent.createChooser(send, subject))
     }
 
     private fun edit(id: Long) = startActivity(Intent(this, EditActivity::class.java).putExtra("id", id))
@@ -86,7 +428,7 @@ class MainActivity : Screen() {
                 if (bankOk) "Banking-safe profile active" else "Optional flags enabled",
                 if (bankOk) "Accessibility & Overlay are OFF. No window reading, no backup, no QUERY_ALL_PACKAGES."
                 else "Some banking/UPI apps warn if Accessibility or Overlay is ON. Tap below to turn them off when banking.",
-                label(if (bankOk) "Safe" else "Review", 13f, if (bankOk) 0xFF7AD68B.toInt() else 0xFFFFB74D.toInt(), true)
+                label(if (bankOk) "Safe" else "Review", 13f, if (bankOk) SUCCESS else 0xFFFFB74D.toInt(), true)
             ) {}
             permission(
                 "Accessibility (UI Interaction)",
@@ -119,8 +461,7 @@ class MainActivity : Screen() {
     private fun LinearLayout.permission(title: String, why: String, given: Boolean, ask: Intent) =
         entry(title, why, label(if (given) "On" else "Allow", 14f, if (given) SECONDARY else CHOSEN, true)) {
             try { startActivity(ask) } catch (e: Exception) {
-                AlertDialog.Builder(this@MainActivity).setMessage("Open this in your phone's Settings app.")
-                    .setPositiveButton("OK", null).showGlass()
+                showGlassPopup("Open Settings", listOf(PopupEntry("OK") {}))
             }
         }
 
@@ -152,6 +493,8 @@ class MainActivity : Screen() {
                 })
             }
     }
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 }
 
 fun formatItemSubtitle(item: Item): String = when (item.type) {
