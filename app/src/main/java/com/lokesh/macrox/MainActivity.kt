@@ -78,12 +78,33 @@ class MainActivity : Screen() {
             }) {}
         }
         val own = Uri.parse("package:$packageName")
+        val a11yOn = MacroAccessibilityService.isEnabled(this@MainActivity)
+        val overlayOn = Settings.canDrawOverlays(this@MainActivity)
+        val bankOk = !a11yOn && !overlayOn
+        card("Banking & UPI App Safety") {
+            entry(
+                if (bankOk) "Banking-safe profile active" else "Optional flags enabled",
+                if (bankOk) "Accessibility & Overlay are OFF. No window reading, no backup, no QUERY_ALL_PACKAGES."
+                else "Some banking/UPI apps warn if Accessibility or Overlay is ON. Tap below to turn them off when banking.",
+                label(if (bankOk) "Safe" else "Review", 13f, if (bankOk) 0xFF7AD68B.toInt() else 0xFFFFB74D.toInt(), true)
+            ) {}
+            permission(
+                "Accessibility (UI Interaction)",
+                if (a11yOn) "ON — turn OFF if banking app blocks access" else "OFF (Safe) — optional for Click & Screen Off",
+                a11yOn,
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            )
+            permission(
+                "Display over other apps",
+                if (overlayOn) "ON — turn OFF if banking app warns" else "OFF (Safe) — optional for opening apps/links",
+                overlayOn,
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, own)
+            )
+        }
         card("Permissions (only for what you use)") {
             permission("Notifications", "For 'Show a notification'",
                 getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
                 Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-            permission("Display over other apps", "For opening apps and links", Settings.canDrawOverlays(this@MainActivity),
-                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, own))
             permission("Modify system settings", "For brightness", Settings.System.canWrite(this@MainActivity),
                 Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, own))
             permission("Do Not Disturb access", "For ringer modes",
@@ -105,29 +126,50 @@ class MainActivity : Screen() {
 
     override fun bottomBar(): View = LinearLayout(this).apply {
         background = glass(24, Glass.PANEL)
-        setPadding(dp(4), dp(2), dp(4), dp(2))
+        setPadding(dp(6), dp(6), dp(6), dp(6))
         listOf("Macros" to R.drawable.ic_macros, "Log" to R.drawable.ic_log, "Settings" to R.drawable.ic_settings)
             .forEachIndexed { index, (name, res) ->
-                val color = if (index == tab) CHOSEN else SECONDARY
+                val active = index == tab
+                val color = if (active) CHOSEN else SECONDARY
                 addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
-                    setPadding(0, dp(7), 0, dp(7))
+                    setPadding(dp(6), dp(8), dp(6), dp(8))
+                    if (active) background = glass(18, Glass.KEY, lit = false)
+                    isClickable = true
+                    isFocusable = true
                     addView(icon(res, color, 22))
-                    addView(label(name, 11f, color, index == tab))
+                    addView(label(name, 11f, color, active).apply {
+                        gravity = Gravity.CENTER
+                        maxLines = 1
+                    }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                        topMargin = dp(3)
+                    })
                     setOnClickListener { tab = index; rebuild() }
-                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(2)
+                })
             }
     }
 }
 
-fun describe(item: Item, title: String?): String {
-    val value = item.label.ifEmpty { item.value }
-    val unit = when {
-        value.isEmpty() -> ""
-        item.type.startsWith("BATTERY") || item.type == Action.MEDIA_VOLUME.name || item.type == Action.BRIGHTNESS.name -> "%"
-        item.type == Action.WAIT.name -> " sec"
-        else -> ""
+fun formatItemSubtitle(item: Item): String = when (item.type) {
+    Trigger.TIME.name -> DayTimeSpec.display(item.value)
+    Action.WAIT.name -> DurationSpec.display(item.value)
+    Action.PIN_UNLOCK.name -> "•••• (redacted)"
+    else -> {
+        val value = item.label.ifEmpty { item.value }
+        val unit = when {
+            value.isEmpty() -> ""
+            item.type.startsWith("BATTERY") || item.type == Action.MEDIA_VOLUME.name || item.type == Action.BRIGHTNESS.name -> "%"
+            else -> ""
+        }
+        value + unit
     }
-    return listOf(title ?: item.type, value + unit).filter { it.isNotEmpty() }.joinToString(" ")
+}
+
+fun describe(item: Item, title: String?): String {
+    val sub = formatItemSubtitle(item)
+    return listOf(title ?: item.type, sub).filter { it.isNotEmpty() }.joinToString(" ")
 }

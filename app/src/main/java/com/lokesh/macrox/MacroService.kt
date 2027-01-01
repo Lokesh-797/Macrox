@@ -111,24 +111,41 @@ class MacroService : Service() {
             Intent(c, SystemReceiver::class.java).setAction(SystemReceiver.ALARM).setData(Uri.parse("macrox:$time")),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-        /** One exact alarm for every time in use; alarms no longer wanted are cancelled. */
+        /** One exact alarm for every active Day/Time spec; alarms no longer wanted are cancelled. */
         fun schedule(c: Context) {
             val manager = c.getSystemService(AlarmManager::class.java)
             val prefs = c.getSharedPreferences("macrox_alarms", Context.MODE_PRIVATE)
             prefs.getStringSet("times", emptySet())!!.forEach { manager.cancel(alarm(c, it)) }
             val times = if (!Store.running(c)) emptySet() else Store.load(c).filter { it.enabled }
-                .flatMap { it.triggers }.filter { it.type == Trigger.TIME.name }.map { it.value }.toSet()
+                .flatMap { it.triggers }
+                .filter { it.enabled && it.type == Trigger.TIME.name }
+                .map { it.value }.toSet()
             prefs.edit().putStringSet("times", times).apply()
-            times.forEach { time ->
-                val (hour, minute) = time.split(':').map { it.toInt() }
-                val at = Calendar.getInstance().apply {
-                    set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, minute)
-                    set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-                    if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_MONTH, 1)
-                }.timeInMillis
+            val now = System.currentTimeMillis()
+            times.forEach { raw ->
+                val p = DayTimeSpec.parse(raw)
+                val cal = Calendar.getInstance().apply {
+                    set(Calendar.HOUR_OF_DAY, p.hour)
+                    set(Calendar.MINUTE, p.minute)
+                    set(Calendar.SECOND, p.second)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                var found = false
+                for (offset in 0..7) {
+                    if (cal.timeInMillis > now) {
+                        val dayIdx = DayTimeSpec.calendarToIndex(cal.get(Calendar.DAY_OF_WEEK))
+                        if (dayIdx in p.days) {
+                            found = true
+                            break
+                        }
+                    }
+                    cal.add(Calendar.DAY_OF_MONTH, 1)
+                }
+                if (!found) return@forEach
+                val at = cal.timeInMillis
                 if (android.os.Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms())
-                    manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(c, time))
-                else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(c, time))
+                    manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(c, raw))
+                else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarm(c, raw))
             }
         }
     }
@@ -138,8 +155,8 @@ class MacroService : Service() {
 class SystemReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         if (i.action == ALARM) {
-            val time = i.data?.schemeSpecificPart ?: return
-            Engine.fire(c, Trigger.TIME) { it.value == time }
+            val raw = i.data?.schemeSpecificPart ?: return
+            Engine.fire(c, Trigger.TIME) { it.value == raw }
             MacroService.schedule(c)
         } else MacroService.sync(c, boot = i.action == Intent.ACTION_BOOT_COMPLETED)
     }

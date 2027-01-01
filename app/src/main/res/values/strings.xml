@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_desc">Optional for UI Interaction clicks and Screen Off. Leave OFF if you use banking or UPI apps that block Accessibility services.</string>
+</resources>

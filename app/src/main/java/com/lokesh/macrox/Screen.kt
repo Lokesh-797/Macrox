@@ -42,9 +42,26 @@ abstract class Screen : Activity() {
         scroll = ScrollView(this).apply { isFillViewport = true; addView(list) }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            fitsSystemWindows = true
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(0xFF0B1524.toInt(), 0xFF02060C.toInt(), 0xFF081120.toInt()))
+            setOnApplyWindowInsetsListener { v, insets ->
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    val bars = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
+                    )
+                    val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+                    v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+                } else {
+                    @Suppress("DEPRECATION")
+                    v.setPadding(
+                        insets.systemWindowInsetLeft,
+                        insets.systemWindowInsetTop,
+                        insets.systemWindowInsetRight,
+                        insets.systemWindowInsetBottom
+                    )
+                }
+                insets
+            }
             addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         }
         setContentView(root)
@@ -60,12 +77,16 @@ abstract class Screen : Activity() {
         list.removeAllViews()
         content()
         bar?.let { root.removeView(it) }
-        bar = bottomBar()?.also { root.addView(it) }
+        bar = bottomBar()?.also {
+            root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                setMargins(dp(12), dp(6), dp(12), dp(10))
+            })
+        }
         scroll.post { scroll.scrollTo(0, position) }
     }
 
-    fun glass(radius: Int, kind: Int = Glass.KEY, lit: Boolean = false) =
-        Glass(resources.displayMetrics.density, radius.toFloat(), kind).also { it.lit = lit }
+    fun glass(radius: Int, kind: Int = Glass.KEY, lit: Boolean = false, tone: IntArray? = null) =
+        Glass(resources.displayMetrics.density, radius.toFloat(), kind, tone = tone).also { it.lit = lit }
 
     fun label(text: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
         this.text = text; textSize = size; setTextColor(color)

@@ -5,56 +5,123 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** What the person is asked for when a trigger, condition or action is added. */
-enum class Input { NONE, TIME, TIME_RANGE, PERCENT, TEXT, APP, SECONDS }
+enum class Input { NONE, TIME, DAY_TIME, TIME_RANGE, PERCENT, TEXT, APP, DURATION, POINT, PIN, VAR }
 
-enum class Trigger(val title: String, val input: Input = Input.NONE) {
-    TIME("Every day at a time", Input.TIME),
-    POWER_ON("Charger connected"),
-    POWER_OFF("Charger disconnected"),
-    BATTERY_BELOW("Battery drops to", Input.PERCENT),
-    BATTERY_ABOVE("Battery reaches", Input.PERCENT),
-    WIFI_ON("WiFi connected"),
-    WIFI_OFF("WiFi disconnected"),
-    SCREEN_ON("Screen on"),
-    SCREEN_OFF("Screen off"),
-    UNLOCK("Phone unlocked"),
-    HEADPHONES_ON("Wired headphones plugged in"),
-    HEADPHONES_OFF("Wired headphones removed"),
-    BOOT("Phone started"),
+enum class Trigger(val title: String, val category: String, val input: Input = Input.NONE) {
+    TIME("Day/Time", "Date/Time", Input.DAY_TIME),
+    POWER_ON("Charger connected", "Battery/Power"),
+    POWER_OFF("Charger disconnected", "Battery/Power"),
+    BATTERY_BELOW("Battery drops to", "Battery/Power", Input.PERCENT),
+    BATTERY_ABOVE("Battery reaches", "Battery/Power", Input.PERCENT),
+    WIFI_ON("WiFi connected", "Connectivity"),
+    WIFI_OFF("WiFi disconnected", "Connectivity"),
+    SCREEN_ON("Screen on", "Device Events"),
+    SCREEN_OFF("Screen off", "Device Events"),
+    UNLOCK("Phone unlocked", "Device Events"),
+    HEADPHONES_ON("Wired headphones plugged in", "Device Events"),
+    HEADPHONES_OFF("Wired headphones removed", "Device Events"),
+    BOOT("Phone started", "Device Events"),
 }
 
-enum class Condition(val title: String, val input: Input = Input.NONE) {
-    CHARGING("Only while charging"),
-    NOT_CHARGING("Only while not charging"),
-    ON_WIFI("Only on WiFi"),
-    BATTERY_BELOW("Only if battery is at or below", Input.PERCENT),
-    BATTERY_ABOVE("Only if battery is at or above", Input.PERCENT),
-    BETWEEN("Only between", Input.TIME_RANGE),
+enum class Condition(val title: String, val category: String, val input: Input = Input.NONE) {
+    SCREEN_ON("Screen On", "Device State"),
+    SCREEN_OFF("Screen Off", "Device State"),
+    CHARGING("Only while charging", "Battery/Power"),
+    NOT_CHARGING("Only while not charging", "Battery/Power"),
+    ON_WIFI("Only on WiFi", "Connectivity"),
+    BATTERY_BELOW("Battery at or below", "Battery/Power", Input.PERCENT),
+    BATTERY_ABOVE("Battery at or above", "Battery/Power", Input.PERCENT),
+    BETWEEN("Between times", "Date/Time", Input.TIME_RANGE),
 }
 
-enum class Action(val title: String, val input: Input = Input.NONE) {
-    NOTIFY("Show a notification", Input.TEXT),
-    TOAST("Show a short message", Input.TEXT),
-    SPEAK("Speak text", Input.TEXT),
-    COPY("Copy text to clipboard", Input.TEXT),
-    VIBRATE("Vibrate"),
-    TORCH_ON("Torch on"),
-    TORCH_OFF("Torch off"),
-    MEDIA_VOLUME("Set media volume", Input.PERCENT),
-    SOUND("Ringer: sound"),
-    RING_VIBRATE("Ringer: vibrate"),
-    SILENT("Ringer: silent"),
-    BRIGHTNESS("Set brightness", Input.PERCENT),
-    OPEN_APP("Open an app", Input.APP),
-    OPEN_URL("Open a link", Input.TEXT),
-    WAIT("Wait", Input.SECONDS),
+enum class Action(
+    val title: String,
+    val category: String,
+    val input: Input = Input.NONE,
+    val needsAccessibility: Boolean = false,
+) {
+    // Applications
+    OPEN_APP("Open an app", "Applications", Input.APP),
+    OPEN_URL("Open a link", "Applications", Input.TEXT),
+
+    // Conditions/Loops
+    WAIT("Wait", "Conditions/Loops", Input.DURATION),
+
+    // Connectivity
+    MOBILE_DATA_ON("Mobile Data On", "Connectivity"),
+    MOBILE_DATA_OFF("Mobile Data Off", "Connectivity"),
+
+    // Device Actions
+    SCREEN_ON("Screen On", "Device Actions"),
+    SCREEN_OFF("Screen Off", "Device Actions", needsAccessibility = true),
+    PIN_UNLOCK("PIN Unlock", "Device Actions", Input.PIN, needsAccessibility = true),
+    VIBRATE("Vibrate", "Device Actions"),
+    TORCH_ON("Torch on", "Device Actions"),
+    TORCH_OFF("Torch off", "Device Actions"),
+    SPEAK("Speak text", "Device Actions", Input.TEXT),
+    COPY("Copy text to clipboard", "Device Actions", Input.TEXT),
+
+    // Device Settings
+    MEDIA_VOLUME("Set media volume", "Device Settings", Input.PERCENT),
+    SOUND("Ringer: sound", "Device Settings"),
+    RING_VIBRATE("Ringer: vibrate", "Device Settings"),
+    SILENT("Ringer: silent", "Device Settings"),
+    BRIGHTNESS("Set brightness", "Device Settings", Input.PERCENT),
+
+    // Logging
+    LOG_MESSAGE("Write to log", "Logging", Input.TEXT),
+
+    // Macrox Specific
+    SET_VAR("Set local variable", "Macrox Specific", Input.VAR),
+
+    // Notification
+    NOTIFY("Show a notification", "Notification", Input.TEXT),
+    TOAST("Show a short message", "Notification", Input.TEXT),
+
+    // UI Interaction
+    UI_CLICK("UI Interaction: Click", "UI Interaction", Input.POINT, needsAccessibility = true),
+    UI_CLICK_TEXT("UI Interaction: Click (Retry)", "UI Interaction", Input.TEXT, needsAccessibility = true),
+}
+
+/** One local variable belonging to a macro. */
+data class LocalVar(var name: String, var value: String = "") {
+    fun json(): JSONObject = JSONObject().put("name", name).put("value", value)
+    companion object {
+        fun from(o: JSONObject) = LocalVar(o.getString("name"), o.optString("value"))
+    }
 }
 
 /** One chosen trigger, condition or action. [label] is only for showing, e.g. an app's name. */
-data class Item(val type: String, val value: String = "", val label: String = "") {
-    fun json() = JSONObject().put("type", type).put("value", value).put("label", label)
+data class Item(
+    val type: String,
+    val value: String = "",
+    val label: String = "",
+    var enabled: Boolean = true,
+    val constraints: MutableList<Item> = mutableListOf(),
+) {
+    fun json(): JSONObject = JSONObject()
+        .put("type", type)
+        .put("value", value)
+        .put("label", label)
+        .put("enabled", enabled)
+        .apply {
+            if (constraints.isNotEmpty()) {
+                put("constraints", JSONArray(constraints.map { it.json() }))
+            }
+        }
+
     companion object {
-        fun from(o: JSONObject) = Item(o.getString("type"), o.optString("value"), o.optString("label"))
+        fun from(o: JSONObject): Item {
+            val cArr = o.optJSONArray("constraints")
+            val cList = if (cArr != null) MutableList(cArr.length()) { from(cArr.getJSONObject(it)) } else mutableListOf()
+            return Item(
+                type = o.getString("type"),
+                value = o.optString("value"),
+                label = o.optString("label"),
+                enabled = o.optBoolean("enabled", true),
+                constraints = cList,
+            )
+        }
     }
 }
 
@@ -65,18 +132,109 @@ class Macro(
     val triggers: MutableList<Item> = mutableListOf(),
     val conditions: MutableList<Item> = mutableListOf(),
     val actions: MutableList<Item> = mutableListOf(),
+    val variables: MutableList<LocalVar> = mutableListOf(),
 ) {
     fun json(): JSONObject = JSONObject().put("id", id).put("name", name).put("enabled", enabled)
         .put("triggers", JSONArray(triggers.map { it.json() }))
         .put("conditions", JSONArray(conditions.map { it.json() }))
         .put("actions", JSONArray(actions.map { it.json() }))
+        .put("variables", JSONArray(variables.map { it.json() }))
 
     companion object {
-        fun from(o: JSONObject) = Macro(o.getLong("id"), o.getString("name"), o.getBoolean("enabled"),
-            items(o, "triggers"), items(o, "conditions"), items(o, "actions"))
+        fun from(o: JSONObject) = Macro(
+            id = o.getLong("id"),
+            name = o.getString("name"),
+            enabled = o.getBoolean("enabled"),
+            triggers = items(o, "triggers"),
+            conditions = items(o, "conditions"),
+            actions = items(o, "actions"),
+            variables = vars(o, "variables"),
+        )
         private fun items(o: JSONObject, key: String): MutableList<Item> {
             val a = o.optJSONArray(key) ?: return mutableListOf()
             return MutableList(a.length()) { Item.from(a.getJSONObject(it)) }
+        }
+        private fun vars(o: JSONObject, key: String): MutableList<LocalVar> {
+            val a = o.optJSONArray(key) ?: return mutableListOf()
+            return MutableList(a.length()) { LocalVar.from(a.getJSONObject(it)) }
+        }
+    }
+}
+
+/** Parses and formats Day/Time trigger values. Supports legacy "HH:mm" and "HH:mm[:ss]|1,2,3,4,5,6,7". */
+object DayTimeSpec {
+    private val DAY_NAMES = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+    // Calendar day of week mapping: Mon=2..Sat=7, Sun=1 -> index 1..7
+    fun calendarToIndex(calDow: Int): Int = if (calDow == java.util.Calendar.SUNDAY) 7 else calDow - 1
+
+    data class Parsed(val hour: Int, val minute: Int, val second: Int, val days: Set<Int>)
+
+    fun parse(raw: String): Parsed {
+        val parts = raw.split('|')
+        val timeParts = parts[0].trim().split(':')
+        val h = timeParts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 0
+        val m = timeParts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        val s = timeParts.getOrNull(2)?.toIntOrNull()?.coerceIn(0, 59) ?: 0
+        val days = if (parts.size > 1 && parts[1].isNotBlank()) {
+            parts[1].split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..7 }.toSet()
+        } else {
+            (1..7).toSet()
+        }
+        return Parsed(h, m, s, if (days.isEmpty()) (1..7).toSet() else days)
+    }
+
+    fun format(hour: Int, minute: Int, second: Int = 0, days: Set<Int> = (1..7).toSet()): String {
+        val t = if (second > 0) "%02d:%02d:%02d".format(java.util.Locale.US, hour, minute, second)
+        else "%02d:%02d".format(java.util.Locale.US, hour, minute)
+        return if (days.size == 7) t else "$t|${days.sorted().joinToString(",")}"
+    }
+
+    fun display(raw: String): String {
+        val p = parse(raw)
+        val t = if (p.second > 0) "%02d:%02d:%02d".format(java.util.Locale.US, p.hour, p.minute, p.second)
+        else "%02d:%02d".format(java.util.Locale.US, p.hour, p.minute)
+        val d = when {
+            p.days.size == 7 -> "Mon - Sun"
+            p.days == setOf(1, 2, 3, 4, 5) -> "Mon - Fri"
+            p.days == setOf(6, 7) -> "Sat - Sun"
+            else -> p.days.sorted().joinToString(", ") { DAY_NAMES[it - 1] }
+        }
+        return "$t  $d"
+    }
+}
+
+/** Parses and formats Wait durations ("1", "10s", "20m", "1h"). */
+object DurationSpec {
+    fun toMillis(raw: String): Long {
+        val s = raw.trim().lowercase()
+        return when {
+            s.endsWith("h") -> (s.dropLast(1).toLongOrNull() ?: 0L) * 3_600_000L
+            s.endsWith("m") -> (s.dropLast(1).toLongOrNull() ?: 0L) * 60_000L
+            s.endsWith("s") -> (s.dropLast(1).toLongOrNull() ?: 0L) * 1_000L
+            else -> (s.toLongOrNull() ?: 0L) * 1_000L
+        }.coerceAtLeast(0L)
+    }
+
+    fun display(raw: String): String {
+        val s = raw.trim().lowercase()
+        return when {
+            s.endsWith("h") -> {
+                val n = s.dropLast(1).toLongOrNull() ?: 0L
+                "$n hour" + if (n == 1L) "" else "s"
+            }
+            s.endsWith("m") -> {
+                val n = s.dropLast(1).toLongOrNull() ?: 0L
+                "$n minute" + if (n == 1L) "" else "s"
+            }
+            s.endsWith("s") -> {
+                val n = s.dropLast(1).toLongOrNull() ?: 0L
+                "$n second" + if (n == 1L) "" else "s"
+            }
+            else -> {
+                val n = s.toLongOrNull() ?: 0L
+                "$n second" + if (n == 1L) "" else "s"
+            }
         }
     }
 }
@@ -103,6 +261,10 @@ object Store {
 
     fun running(c: Context) = prefs(c).getBoolean("running", true)
     fun setRunning(c: Context, on: Boolean) = prefs(c).edit().putBoolean("running", on).apply()
+
+    /** When enabled, Macrox avoids starting/requiring risky permissions and warns in Settings. */
+    fun bankingSafeMode(c: Context) = prefs(c).getBoolean("banking_safe_mode", true)
+    fun setBankingSafeMode(c: Context, on: Boolean) = prefs(c).edit().putBoolean("banking_safe_mode", on).apply()
 
     fun log(c: Context): List<String> = prefs(c).getString("log", "")!!.split('\n').filter { it.isNotEmpty() }
     @Synchronized

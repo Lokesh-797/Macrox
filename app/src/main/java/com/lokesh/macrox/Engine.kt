@@ -15,8 +15,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
@@ -31,13 +33,16 @@ object Engine {
     fun fire(context: Context, type: Trigger, matches: (Item) -> Boolean = { true }) {
         val c = context.applicationContext
         if (!Store.running(c)) return
-        Store.load(c).filter { m -> m.enabled && m.triggers.any { it.type == type.name && matches(it) } }
-            .forEach { run(c, it) }
+        Store.load(c).filter { m ->
+            m.enabled && m.triggers.any { t ->
+                t.enabled && t.type == type.name && matches(t) && t.constraints.all { holds(c, it) }
+            }
+        }.forEach { run(c, it) }
     }
 
     fun run(c: Context, macro: Macro, checkConditions: Boolean = true) {
-        if (checkConditions && !macro.conditions.all { holds(c, it) }) {
-            Store.addLog(c, "${macro.name}: skipped, condition not met")
+        if (checkConditions && !macro.conditions.filter { it.enabled }.all { holds(c, it) }) {
+            Store.addLog(c, "${macro.name}: skipped, constraint not met")
             return
         }
         Store.addLog(c, "${macro.name}: ran")
@@ -46,15 +51,28 @@ object Engine {
 
     private fun step(c: Context, macro: Macro, index: Int) {
         val item = macro.actions.getOrNull(index) ?: return
+        if (!item.enabled) {
+            step(c, macro, index + 1)
+            return
+        }
         var delay = 0L
         try {
-            if (item.type == Action.WAIT.name) delay = (item.value.toLongOrNull() ?: 0) * 1000
-            else perform(c, item)
+            if (item.type == Action.WAIT.name) delay = DurationSpec.toMillis(item.value)
+            else perform(c, macro, item)
         } catch (e: Exception) {
             val what = Action.values().firstOrNull { it.name == item.type }?.title ?: item.type
-            Store.addLog(c, "${macro.name}: '$what' failed, check Settings > Permissions (${e.javaClass.simpleName})")
+            val msg = if (e.message.isNullOrBlank()) e.javaClass.simpleName else e.message
+            Store.addLog(c, "${macro.name}: '$what' failed ($msg)")
         }
         main.postDelayed({ step(c, macro, index + 1) }, delay)
+    }
+
+    private fun resolveVars(macro: Macro, text: String): String {
+        var out = text
+        macro.variables.forEach { v ->
+            out = out.replace("{${v.name}}", v.value)
+        }
+        return out
     }
 
     fun battery(c: Context): Int {
@@ -72,36 +90,45 @@ object Engine {
         return cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
     }
 
+    private fun screenOn(c: Context): Boolean =
+        c.getSystemService(PowerManager::class.java).isInteractive
+
     private fun minutes(text: String) = text.split(':').let { it[0].toInt() * 60 + it[1].toInt() }
 
-    private fun holds(c: Context, item: Item): Boolean = when (Condition.valueOf(item.type)) {
-        Condition.CHARGING -> charging(c)
-        Condition.NOT_CHARGING -> !charging(c)
-        Condition.ON_WIFI -> onWifi(c)
-        Condition.BATTERY_BELOW -> battery(c) <= item.value.toInt()
-        Condition.BATTERY_ABOVE -> battery(c) >= item.value.toInt()
-        Condition.BETWEEN -> {
-            val (from, to) = item.value.split('-').map { minutes(it) }
-            val now = Calendar.getInstance().let { it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
-            if (from <= to) now in from..to else now >= from || now <= to // over midnight
+    private fun holds(c: Context, item: Item): Boolean {
+        if (!item.enabled) return true
+        return when (Condition.valueOf(item.type)) {
+            Condition.SCREEN_ON -> screenOn(c)
+            Condition.SCREEN_OFF -> !screenOn(c)
+            Condition.CHARGING -> charging(c)
+            Condition.NOT_CHARGING -> !charging(c)
+            Condition.ON_WIFI -> onWifi(c)
+            Condition.BATTERY_BELOW -> battery(c) <= item.value.toInt()
+            Condition.BATTERY_ABOVE -> battery(c) >= item.value.toInt()
+            Condition.BETWEEN -> {
+                val (from, to) = item.value.split('-').map { minutes(it) }
+                val now = Calendar.getInstance().let { it.get(Calendar.HOUR_OF_DAY) * 60 + it.get(Calendar.MINUTE) }
+                if (from <= to) now in from..to else now >= from || now <= to // over midnight
+            }
         }
     }
 
-    private fun perform(c: Context, item: Item) {
+    private fun perform(c: Context, macro: Macro, item: Item) {
         val audio = c.getSystemService(AudioManager::class.java)
         when (Action.valueOf(item.type)) {
             Action.NOTIFY -> {
+                val text = resolveVars(macro, item.value)
                 val nm = c.getSystemService(NotificationManager::class.java)
-                check(nm.areNotificationsEnabled())
+                check(nm.areNotificationsEnabled()) { "Enable Notifications in Settings" }
                 nm.createNotificationChannel(NotificationChannel("actions", "Macro messages", NotificationManager.IMPORTANCE_HIGH))
-                nm.notify(item.value.hashCode(), Notification.Builder(c, "actions")
-                    .setSmallIcon(R.drawable.ic_macros).setContentTitle("Macrox").setContentText(item.value)
+                nm.notify(text.hashCode(), Notification.Builder(c, "actions")
+                    .setSmallIcon(R.drawable.ic_macros).setContentTitle("Macrox").setContentText(text)
                     .setAutoCancel(true).build())
             }
-            Action.TOAST -> Toast.makeText(c, item.value, Toast.LENGTH_LONG).show()
-            Action.SPEAK -> speak(c, item.value)
+            Action.TOAST -> Toast.makeText(c, resolveVars(macro, item.value), Toast.LENGTH_LONG).show()
+            Action.SPEAK -> speak(c, resolveVars(macro, item.value))
             Action.COPY -> c.getSystemService(ClipboardManager::class.java)
-                .setPrimaryClip(ClipData.newPlainText("Macrox", item.value))
+                .setPrimaryClip(ClipData.newPlainText("Macrox", resolveVars(macro, item.value)))
             Action.VIBRATE -> @Suppress("DEPRECATION") c.getSystemService(Vibrator::class.java)
                 .vibrate(VibrationEffect.createOneShot(500, VibrationEffect.DEFAULT_AMPLITUDE))
             Action.TORCH_ON -> torch(c, true)
@@ -112,22 +139,76 @@ object Engine {
             Action.RING_VIBRATE -> audio.ringerMode = AudioManager.RINGER_MODE_VIBRATE
             Action.SILENT -> audio.ringerMode = AudioManager.RINGER_MODE_SILENT
             Action.BRIGHTNESS -> {
-                check(Settings.System.canWrite(c))
+                check(Settings.System.canWrite(c)) { "Allow Modify system settings" }
                 Settings.System.putInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS_MODE,
                     Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
                 Settings.System.putInt(c.contentResolver, Settings.System.SCREEN_BRIGHTNESS,
                     (item.value.toInt() * 255 / 100).coerceAtLeast(1))
             }
             Action.OPEN_APP -> open(c, c.packageManager.getLaunchIntentForPackage(item.value)!!)
-            Action.OPEN_URL -> open(c, Intent(Intent.ACTION_VIEW, Uri.parse(
-                if ("://" in item.value) item.value else "https://${item.value}")))
+            Action.OPEN_URL -> {
+                val url = resolveVars(macro, item.value)
+                open(c, Intent(Intent.ACTION_VIEW, Uri.parse(
+                    if ("://" in url) url else "https://$url")))
+            }
+            Action.SCREEN_ON -> wakeScreen(c)
+            Action.SCREEN_OFF -> {
+                check(MacroAccessibilityService.isEnabled(c)) { "Enable optional Macrox Accessibility option" }
+                check(MacroAccessibilityService.lockScreen()) { "Screen Off requires Android 9+ and Accessibility" }
+            }
+            Action.MOBILE_DATA_ON, Action.MOBILE_DATA_OFF -> {
+                val label = if (item.type == Action.MOBILE_DATA_ON.name) "On" else "Off"
+                if (Build.VERSION.SDK_INT >= 29 && Settings.canDrawOverlays(c)) {
+                    c.startActivity(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    Store.addLog(c, "${macro.name}: opened Internet panel (Android restricts silent Mobile Data $label)")
+                } else {
+                    Store.addLog(c, "${macro.name}: Android restricts silent Mobile Data $label without root/Shizuku")
+                }
+            }
+            Action.PIN_UNLOCK -> {
+                // Never log the PIN value itself
+                check(MacroAccessibilityService.isEnabled(c)) { "Enable optional Macrox Accessibility option" }
+                Store.addLog(c, "${macro.name}: PIN Unlock configured (**** — automatic lockscreen bypass is restricted on Android)")
+            }
+            Action.UI_CLICK -> {
+                check(MacroAccessibilityService.isEnabled(c)) { "Enable optional Macrox UI Interaction Accessibility" }
+                val coords = item.value.split(',').mapNotNull { it.trim().toFloatOrNull() }
+                check(coords.size == 2) { "Invalid coordinates (use x,y)" }
+                check(MacroAccessibilityService.click(coords[0], coords[1])) { "Gesture dispatch failed" }
+            }
+            Action.UI_CLICK_TEXT -> {
+                check(MacroAccessibilityService.isEnabled(c)) { "Enable optional Macrox UI Interaction Accessibility" }
+                Store.addLog(c, "${macro.name}: UI text lookup is disabled in banking-safe accessibility profile; use coordinate click (x,y)")
+            }
+            Action.SET_VAR -> {
+                val eq = item.value.indexOf('=')
+                if (eq > 0) {
+                    val k = item.value.substring(0, eq).trim()
+                    val v = resolveVars(macro, item.value.substring(eq + 1))
+                    val existing = macro.variables.firstOrNull { it.name == k }
+                    if (existing != null) existing.value = v else macro.variables.add(LocalVar(k, v))
+                    Store.put(c, macro)
+                }
+            }
+            Action.LOG_MESSAGE -> Store.addLog(c, "${macro.name}: ${resolveVars(macro, item.value)}")
             Action.WAIT -> Unit // handled by step()
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun wakeScreen(c: Context) {
+        val pm = c.getSystemService(PowerManager::class.java)
+        val wl = pm.newWakeLock(
+            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.ON_AFTER_RELEASE,
+            "macrox:screen_on"
+        )
+        wl.acquire(3000L)
+        if (wl.isHeld) wl.release()
+    }
+
     private fun open(c: Context, intent: Intent) {
         // Android only lets a background app open screens with "Display over other apps"
-        check(Settings.canDrawOverlays(c))
+        check(Settings.canDrawOverlays(c)) { "Allow Display over other apps" }
         c.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
