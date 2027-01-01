@@ -166,6 +166,7 @@ class EditActivity : Screen() {
         val category: String,
         val input: Input,
         val needsAccessibility: Boolean = false,
+        val icon: String = "",
     )
 
     /** Outer big box uses Image 3 dark blue Glass.PANEL; title header tile is 50% transparent color-coded. */
@@ -549,12 +550,13 @@ class EditActivity : Screen() {
         if (kind == "trigger") {
             entries.add(PopupEntry("Add constraint") {
                 val cChoices = Catalog.constraints.map { Choice(it.type, it.title, it.category, it.input, it.needsAccessibility) }
-                showCategorizedPicker("Add Trigger Constraint", Catalog.constraintCategories, cChoices) { chosen ->
+                showCategorizedPicker("Add Trigger Constraint", Catalog.constraintCategories, cChoices) { chosen, dismissPicker ->
                     ask(chosen) { v, l ->
                         if (isDuplicate(item.constraints, chosen.type, v, l)) {
                             toast("Constraint already added on this trigger")
                         } else {
                             item.constraints.add(Item(chosen.type, v, l))
+                            dismissPicker()
                             rebuild()
                         }
                     }
