@@ -24,9 +24,26 @@ import java.util.Calendar
 /** Stays alive so that Android delivers battery, screen, headphone and WiFi changes. */
 class MacroService : Service() {
     private var lastBattery = -1
+    private var lastTempC = Int.MIN_VALUE
     private val wifiNetworks = mutableSetOf<Network>()
     private var wifiSettled = false
     private val main = Handler(Looper.getMainLooper())
+
+    private fun matchesMetric(raw: String, before: Int, current: Int): Boolean {
+        val obj = try { org.json.JSONObject(raw) } catch (_: Exception) { return false }
+        return when (obj.optString("mode", "any")) {
+            "any" -> true
+            "dec" -> {
+                val target = obj.optInt("value", 50)
+                current <= target && before > target
+            }
+            "inc" -> {
+                val target = obj.optInt("value", 50)
+                current >= target && before < target
+            }
+            else -> false
+        }
+    }
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -43,10 +60,19 @@ class MacroService : Service() {
                         i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
                     val before = lastBattery
                     lastBattery = level
-                    if (before < 0 || before == level) return
-                    // fire only when the level is crossed, not on every change beyond it
-                    Engine.fire(c, Trigger.BATTERY_BELOW) { level <= it.value.toInt() && before > it.value.toInt() }
-                    Engine.fire(c, Trigger.BATTERY_ABOVE) { level >= it.value.toInt() && before < it.value.toInt() }
+                    if (before >= 0 && before != level) {
+                        // Legacy triggers
+                        Engine.fire(c, Trigger.BATTERY_BELOW) { level <= it.value.toInt() && before > it.value.toInt() }
+                        Engine.fire(c, Trigger.BATTERY_ABOVE) { level >= it.value.toInt() && before < it.value.toInt() }
+                        // New Battery Level trigger
+                        Engine.fireByType(c, "TRG_BATTERY_LEVEL") { matchesMetric(it.value, before, level) }
+                    }
+                    val tempC = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10
+                    val prevTemp = lastTempC
+                    lastTempC = tempC
+                    if (prevTemp != Int.MIN_VALUE && prevTemp != tempC) {
+                        Engine.fireByType(c, "TRG_BATTERY_TEMP") { matchesMetric(it.value, prevTemp, tempC) }
+                    }
                 }
             }
         }

@@ -11,6 +11,7 @@ data class CatalogItem(
     val category: String,
     val input: Input = Input.NONE,
     val needsAccessibility: Boolean = false,
+    val icon: String = "",
 )
 
 object Catalog {
@@ -29,20 +30,15 @@ object Catalog {
 
     val triggers: List<CatalogItem> = listOf(
         // Applications
-        CatalogItem("TRG_APP_LAUNCHED", "Application Launched/Closed", "Applications", Input.APP, needsAccessibility = true),
-        CatalogItem("TRG_POPUP_MESSAGE", "Popup Message", "Applications", Input.TEXT, needsAccessibility = true),
-        CatalogItem("TRG_SCREEN_CONTENT", "Screen Content", "Applications", Input.TEXT, needsAccessibility = true),
-        CatalogItem("TRG_UI_CLICK", "UI Click", "Applications", Input.TEXT, needsAccessibility = true),
+        CatalogItem("TRG_APP_LAUNCHED", "Application Launched/Closed", "Applications", Input.APP, needsAccessibility = true, icon = "↗"),
+        CatalogItem("TRG_POPUP_MESSAGE", "Popup Message", "Applications", Input.TEXT, needsAccessibility = true, icon = "💬"),
+        CatalogItem("TRG_SCREEN_CONTENT", "Screen Content", "Applications", Input.TEXT, needsAccessibility = true, icon = "📱"),
+        CatalogItem("TRG_UI_CLICK", "UI Click", "Applications", Input.TEXT, needsAccessibility = true, icon = "👆"),
 
         // Battery/Power
-        CatalogItem(Trigger.BATTERY_BELOW.name, "Battery drops to", "Battery/Power", Input.PERCENT),
-        CatalogItem(Trigger.BATTERY_ABOVE.name, "Battery reaches", "Battery/Power", Input.PERCENT),
-        CatalogItem("TRG_BATTERY_LEVEL", "Battery Level", "Battery/Power", Input.PERCENT),
-        CatalogItem("TRG_BATTERY_SAVER", "Battery Saver State", "Battery/Power"),
-        CatalogItem("TRG_BATTERY_TEMP", "Battery Temperature", "Battery/Power", Input.PERCENT),
-        CatalogItem("TRG_POWER_BUTTON_TOGGLE", "Power Button Toggle", "Battery/Power"),
-        CatalogItem(Trigger.POWER_ON.name, "Power Connected", "Battery/Power"),
-        CatalogItem(Trigger.POWER_OFF.name, "Power Disconnected", "Battery/Power"),
+        CatalogItem("TRG_BATTERY_LEVEL", "Battery Level", "Battery/Power", Input.PERCENT, icon = "🔋"),
+        CatalogItem("TRG_BATTERY_TEMP", "Battery Temperature", "Battery/Power", Input.PERCENT, icon = "°C"),
+        CatalogItem("TRG_POWER_EVENT", "Power Connected/Disconnected", "Battery/Power", Input.NONE, icon = "⚡"),
 
         // Call/SMS
         CatalogItem("TRG_CALL_ACTIVE", "Call Active", "Call/SMS"),

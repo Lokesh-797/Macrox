@@ -76,7 +76,7 @@ object Engine {
     private fun resolveVars(macro: Macro, text: String): String =
         resolveMagicText(null, macro, text)
 
-    /** Resolves Macrox dynamic variables (Image 5) plus macro local variables. */
+    /** Resolves Macrox dynamic variables (Images 1–2) plus macro local variables. */
     fun resolveMagicText(c: Context?, macro: Macro?, text: String): String {
         var out = text
         macro?.variables?.forEach { v -> out = out.replace("{${v.name}}", v.value) }
@@ -90,19 +90,37 @@ object Engine {
         val clip = try {
             c.getSystemService(ClipboardManager::class.java)?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
         } catch (_: Exception) { "" }
+        val battIntent = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val battTemp = (battIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10
+        val battVolt = (battIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0) / 1000.0
+        val bm = c.getSystemService(BatteryManager::class.java)
+        val battCurr = (bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW) ?: 0) / 1000
+        val bright = try { android.provider.Settings.System.getInt(c.contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) } catch (_: Exception) { -1 }
+        val timeout = try { android.provider.Settings.System.getInt(c.contentResolver, android.provider.Settings.System.SCREEN_OFF_TIMEOUT) / 1000 } catch (_: Exception) { -1 }
         val map = mapOf(
-            "{battery}" to battery(c).toString(),
-            "{power_state}" to if (charging(c)) "On" else "Off",
-            "{foreground_app_package}" to pkg,
+            "{app_name}" to appName,
+            "{app_package}" to pkg,
             "{foreground_app_name}" to appName,
+            "{foreground_app_package}" to pkg,
+            "{brightness}" to bright.toString(),
+            "{brightness_alt}" to bright.toString(),
+            "{screen_timeout}" to timeout.toString(),
+            "{battery}" to battery(c).toString(),
+            "{battery_temp}" to battTemp.toString(),
+            "{battery_current}" to battCurr.toString(),
+            "{battery_voltage}" to "%.2f".format(java.util.Locale.US, battVolt),
+            "{power_state}" to if (charging(c)) "On" else "Off",
             "{clipboard}" to clip,
-            "{hour}" to "%02d".format(cal.get(Calendar.HOUR_OF_DAY)),
-            "{minute}" to "%02d".format(cal.get(Calendar.MINUTE)),
-            "{second}" to "%02d".format(cal.get(Calendar.SECOND)),
             "{day_of_month}" to "%02d".format(cal.get(Calendar.DAY_OF_MONTH)),
+            "{month_name}" to java.text.SimpleDateFormat("MMMM", java.util.Locale.US).format(cal.time),
             "{month}" to "%02d".format(cal.get(Calendar.MONTH) + 1),
             "{year}" to cal.get(Calendar.YEAR).toString(),
-            "{day_of_week}" to java.text.SimpleDateFormat("EEEE", java.util.Locale.US).format(cal.time),
+            "{hour}" to "%02d".format(cal.get(Calendar.HOUR_OF_DAY)),
+            "{hour_12}" to "%02d".format(if (cal.get(Calendar.HOUR) == 0) 12 else cal.get(Calendar.HOUR)),
+            "{minute}" to "%02d".format(cal.get(Calendar.MINUTE)),
+            "{second}" to "%02d".format(cal.get(Calendar.SECOND)),
+            "{am_pm}" to if (cal.get(Calendar.AM_PM) == Calendar.AM) "AM" else "PM",
+            "{system_time}" to java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(cal.time),
         )
         map.forEach { (k, v) -> if (out.contains(k)) out = out.replace(k, v) }
         return out

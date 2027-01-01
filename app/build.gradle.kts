@@ -10,8 +10,9 @@ android {
         applicationId = "com.lokesh.macrox"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        val buildNum = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 1
+        versionCode = buildNum
+        versionName = "1.$buildNum"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

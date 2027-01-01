@@ -223,19 +223,22 @@ class EditActivity : Screen() {
         list.any { it.type == type && it.value == value && it.label == label }
 
     private fun triggersSection() {
-        val choices = Catalog.triggers.map { Choice(it.type, it.title, it.category, it.input, it.needsAccessibility) }
+        val choices = Catalog.triggers.map { Choice(it.type, it.title, it.category, it.input, it.needsAccessibility, it.icon) }
         sectionCard(
             kind = "trigger",
             title = "Triggers",
             headerTone = triggerHeaderTone,
             backingList = macro.triggers,
             onAdd = {
-                showCategorizedPicker("Add Trigger", Catalog.triggerCategories, choices) { chosen ->
+                showCategorizedPicker("Add Trigger", Catalog.triggerCategories, choices) { chosen, dismissPicker ->
                     ask(chosen) { value, label ->
-                        if (isDuplicate(macro.triggers, chosen.type, value, label)) {
+                        val actualType = if (chosen.type == "TRG_POWER_EVENT") value else chosen.type
+                        val actualVal = if (chosen.type == "TRG_POWER_EVENT") "" else value
+                        if (isDuplicate(macro.triggers, actualType, actualVal, label)) {
                             toast("Trigger already added")
                         } else {
-                            macro.triggers.add(Item(chosen.type, value, label))
+                            macro.triggers.add(Item(actualType, actualVal, label))
+                            dismissPicker()
                             rebuild()
                         }
                     }
@@ -307,12 +310,13 @@ class EditActivity : Screen() {
             headerTone = actionHeaderTone,
             backingList = macro.actions,
             onAdd = {
-                showCategorizedPicker("Add Action", Catalog.actionCategories, choices) { chosen ->
+                showCategorizedPicker("Add Action", Catalog.actionCategories, choices) { chosen, dismissPicker ->
                     ask(chosen) { value, label ->
                         if (isDuplicate(macro.actions, chosen.type, value, label)) {
                             toast("Action already added")
                         } else {
                             macro.actions.add(Item(chosen.type, value, label))
+                            dismissPicker()
                             rebuild()
                         }
                     }
@@ -382,12 +386,13 @@ class EditActivity : Screen() {
             headerTone = constraintHeaderTone,
             backingList = macro.conditions,
             onAdd = {
-                showCategorizedPicker("Add Constraint", Catalog.constraintCategories, choices) { chosen ->
+                showCategorizedPicker("Add Constraint", Catalog.constraintCategories, choices) { chosen, dismissPicker ->
                     ask(chosen) { value, label ->
                         if (isDuplicate(macro.conditions, chosen.type, value, label)) {
                             toast("Constraint already added")
                         } else {
                             macro.conditions.add(Item(chosen.type, value, label))
+                            dismissPicker()
                             rebuild()
                         }
                     }
@@ -595,7 +600,7 @@ class EditActivity : Screen() {
         title: String,
         categoryOrder: List<String>,
         choices: List<Choice>,
-        onPick: (Choice) -> Unit,
+        onPick: (Choice, () -> Unit) -> Unit,
     ) {
         val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val search = EditText(this).apply {
@@ -625,6 +630,8 @@ class EditActivity : Screen() {
         )
 
         val expanded = mutableSetOf<String>()
+        val twoColCategories = setOf("Applications", "Battery/Power")
+        val dismissPicker: () -> Unit = { if (dialog.isShowing) dialog.dismiss() }
 
         fun render(query: String) {
             body.removeAllViews()
@@ -664,28 +671,72 @@ class EditActivity : Screen() {
                 }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
 
                 if (isOpen) {
-                    group.forEachIndexed { idx, ch ->
-                        if (idx > 0) {
-                            body.addView(View(this).apply {
-                                setBackgroundColor(DIVIDER)
-                                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1)
-                            })
-                        }
-                        body.addView(LinearLayout(this).apply {
-                            gravity = Gravity.CENTER_VERTICAL
-                            setPadding(dp(22), dp(10), dp(10), dp(10))
-                            isClickable = true
-                            setOnClickListener {
-                                dialog.dismiss()
-                                onPick(ch)
-                            }
-                            addView(label(ch.title, 14f, TEXT, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                            if (ch.needsAccessibility) {
-                                addView(label("A11y", 11f, 0xFFFFE082.toInt(), true).apply {
-                                    setPadding(dp(6), 0, dp(4), 0)
+                    if (cat in twoColCategories) {
+                        // 2-column grid with icons & clean dividers
+                        group.chunked(2).forEachIndexed { rIdx, pair ->
+                            if (rIdx > 0) {
+                                body.addView(View(this).apply {
+                                    setBackgroundColor(DIVIDER)
+                                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1)
                                 })
                             }
-                        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                            val gridRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                            pair.forEachIndexed { cIdx, ch ->
+                                if (cIdx == 1) {
+                                    gridRow.addView(View(this).apply {
+                                        setBackgroundColor(DIVIDER)
+                                        layoutParams = LinearLayout.LayoutParams(1, MATCH_PARENT)
+                                    })
+                                }
+                                gridRow.addView(LinearLayout(this).apply {
+                                    orientation = LinearLayout.HORIZONTAL
+                                    gravity = Gravity.CENTER_VERTICAL
+                                    setPadding(dp(10), dp(12), dp(10), dp(12))
+                                    isClickable = true
+                                    setOnClickListener { onPick(ch, dismissPicker) }
+                                    if (ch.icon.isNotEmpty()) {
+                                        addView(label(ch.icon, 16f, CHOSEN, true).apply {
+                                            setPadding(0, 0, dp(8), 0)
+                                        })
+                                    }
+                                    addView(label(ch.title, 13f, TEXT, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                            }
+                            if (pair.size == 1) {
+                                gridRow.addView(View(this).apply {
+                                    setBackgroundColor(DIVIDER)
+                                    layoutParams = LinearLayout.LayoutParams(1, MATCH_PARENT)
+                                })
+                                gridRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                            }
+                            body.addView(gridRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                        }
+                    } else {
+                        group.forEachIndexed { idx, ch ->
+                            if (idx > 0) {
+                                body.addView(View(this).apply {
+                                    setBackgroundColor(DIVIDER)
+                                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1)
+                                })
+                            }
+                            body.addView(LinearLayout(this).apply {
+                                gravity = Gravity.CENTER_VERTICAL
+                                setPadding(dp(22), dp(10), dp(10), dp(10))
+                                isClickable = true
+                                setOnClickListener { onPick(ch, dismissPicker) }
+                                if (ch.icon.isNotEmpty()) {
+                                    addView(label(ch.icon, 15f, CHOSEN, true).apply {
+                                        setPadding(0, 0, dp(8), 0)
+                                    })
+                                }
+                                addView(label(ch.title, 14f, TEXT, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                                if (ch.needsAccessibility) {
+                                    addView(label("A11y", 11f, 0xFFFFE082.toInt(), true).apply {
+                                        setPadding(dp(6), 0, dp(4), 0)
+                                    })
+                                }
+                            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                        }
                     }
                 }
             }
@@ -793,6 +844,9 @@ class EditActivity : Screen() {
                 "TRG_POPUP_MESSAGE" -> popupMessageDialog(done)
                 "TRG_SCREEN_CONTENT" -> screenContentDialog(done)
                 "TRG_UI_CLICK" -> uiClickDialog(done)
+                "TRG_BATTERY_LEVEL" -> batteryMetricDialog(isTemp = false, done = done)
+                "TRG_BATTERY_TEMP" -> batteryMetricDialog(isTemp = true, done = done)
+                "TRG_POWER_EVENT" -> powerEventDialog(done)
                 "ACT_DISPLAY_DIALOG" -> displayDialogConfig(done)
                 else -> when (choice.input) {
                     Input.NONE -> done("", "")
@@ -838,14 +892,15 @@ class EditActivity : Screen() {
 
         val selectedPkgs = initialSelected.toMutableSet()
         var allApps: List<Pair<String, String>> = emptyList()
-        var allSelected = initialSelected.isEmpty()
+        var allCheckedInitially = initialSelected.isEmpty()
+        var updatingAll = false
 
         val dialog = showGlassContentDialog(
             title = "Select Applications",
             content = container,
             positiveText = "OK",
             onPositive = {
-                if (allSelected || selectedPkgs.isEmpty()) {
+                if (selectedPkgs.isEmpty() || (allApps.isNotEmpty() && selectedPkgs.size == allApps.size)) {
                     onDone(emptyList(), emptyList())
                 } else {
                     val chosen = allApps.filter { it.first in selectedPkgs }
@@ -868,6 +923,7 @@ class EditActivity : Screen() {
             runOnUiThread {
                 if (!dialog.isShowing) return@runOnUiThread
                 allApps = loaded
+                if (allCheckedInitially) selectedPkgs.addAll(allApps.map { it.first })
                 container.removeAllViews()
 
                 val search = EditText(this).apply {
@@ -876,7 +932,7 @@ class EditActivity : Screen() {
                     background = glass(14, Glass.WELL)
                     setPadding(dp(12), dp(10), dp(12), dp(10))
                 }
-                val cbAll = glassCheckBox("All applications", allSelected)
+                val cbAll = glassCheckBox("All applications", allApps.isNotEmpty() && selectedPkgs.size == allApps.size)
                 val listBox = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(0, 0, dp(10), 0)
@@ -893,23 +949,24 @@ class EditActivity : Screen() {
                         it.second.lowercase().contains(q) || it.first.lowercase().contains(q)
                     }
                     filtered.forEach { (pkg, appName) ->
-                        val cb = glassCheckBox(appName, !allSelected && pkg in selectedPkgs)
+                        val cb = glassCheckBox(appName, pkg in selectedPkgs)
                         cb.setOnCheckedChangeListener { _, checked ->
-                            if (checked) {
-                                allSelected = false
-                                cbAll.isChecked = false
-                                selectedPkgs.add(pkg)
-                            } else {
-                                selectedPkgs.remove(pkg)
-                            }
+                            if (checked) selectedPkgs.add(pkg) else selectedPkgs.remove(pkg)
+                            updatingAll = true
+                            cbAll.isChecked = allApps.isNotEmpty() && selectedPkgs.size == allApps.size
+                            updatingAll = false
                         }
                         listBox.addView(cb, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
                     }
                 }
 
                 cbAll.setOnCheckedChangeListener { _, checked ->
-                    allSelected = checked
-                    if (checked) selectedPkgs.clear()
+                    if (updatingAll) return@setOnCheckedChangeListener
+                    if (checked) {
+                        selectedPkgs.addAll(allApps.map { it.first })
+                    } else {
+                        selectedPkgs.clear()
+                    }
                     render(search.text.toString())
                 }
                 search.addTextChangedListener(object : TextWatcher {
@@ -928,26 +985,206 @@ class EditActivity : Screen() {
         }.start()
     }
 
-    /** Magic Text / Dynamic Variables picker matching Image 5. */
+    /** Searchable Select Variable picker updated with Images 1–2 items (crossed-out items excluded). */
     private fun showMagicTextPicker(onInsert: (String) -> Unit) {
-        val entries = mutableListOf(
-            PopupEntry("Battery Level  {battery}") { onInsert("{battery}") },
-            PopupEntry("Power State  {power_state}") { onInsert("{power_state}") },
-            PopupEntry("Foreground App Name  {foreground_app_name}") { onInsert("{foreground_app_name}") },
-            PopupEntry("Foreground App Package  {foreground_app_package}") { onInsert("{foreground_app_package}") },
-            PopupEntry("Clipboard Text  {clipboard}") { onInsert("{clipboard}") },
-            PopupEntry("Hour (24h)  {hour}") { onInsert("{hour}") },
-            PopupEntry("Minute  {minute}") { onInsert("{minute}") },
-            PopupEntry("Second  {second}") { onInsert("{second}") },
-            PopupEntry("Day of Week  {day_of_week}") { onInsert("{day_of_week}") },
-            PopupEntry("Day of Month  {day_of_month}") { onInsert("{day_of_month}") },
-            PopupEntry("Month  {month}") { onInsert("{month}") },
-            PopupEntry("Year  {year}") { onInsert("{year}") },
+        val allVars = mutableListOf(
+            "Application name" to "{app_name}",
+            "Application package" to "{app_package}",
+            "Trigger that fired" to "{trigger}",
+            "Global Variable" to "{global_var}",
+            "Variable Type" to "{var_type}",
+            "Foreground app name" to "{foreground_app_name}",
+            "Foreground app package" to "{foreground_app_package}",
+            "Foreground app activity class" to "{foreground_app_activity}",
+            "Current Brightness" to "{brightness}",
+            "Current Brightness (Android 9+ alternative)" to "{brightness_alt}",
+            "Screen timeout (seconds)" to "{screen_timeout}",
+            "Current battery %" to "{battery}",
+            "Battery temperature °C" to "{battery_temp}",
+            "Battery current now (mA)" to "{battery_current}",
+            "Battery voltage (V)" to "{battery_voltage}",
+            "Power (On/Off)" to "{power_state}",
+            "Clipboard text" to "{clipboard}",
+            "Current IP address" to "{ip_address}",
+            "Current IP address (V6)" to "{ipv6_address}",
+            "Wifi SSID" to "{wifi_ssid}",
+            "Wifi signal strength" to "{wifi_rssi}",
+            "Wifi MAC address" to "{wifi_mac}",
+            "Day of the month" to "{day_of_month}",
+            "Month" to "{month_name}",
+            "Month (as digit)" to "{month}",
+            "Year" to "{year}",
+            "Hour of day" to "{hour}",
+            "Hour of day (12h)" to "{hour_12}",
+            "Minute" to "{minute}",
+            "Second" to "{second}",
+            "am/pm" to "{am_pm}",
+            "System time" to "{system_time}",
         )
         macro.variables.forEach { v ->
-            entries.add(0, PopupEntry("Local: {${v.name}} (${v.value})", color = CHOSEN) { onInsert("{${v.name}}") })
+            allVars.add(0, "Local: ${v.name} (${v.value})" to "{${v.name}}")
         }
-        showGlassPopup("Select Variable", entries)
+
+        val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val search = EditText(this).apply {
+            hint = "Search variable..."
+            setTextColor(TEXT); setHintTextColor(SECONDARY)
+            background = glass(14, Glass.WELL)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, dp(10), 0)
+        }
+        val sv = ScrollView(this).apply {
+            scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+            addView(listBox)
+        }
+        container.addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        container.addView(sv, LinearLayout.LayoutParams(MATCH_PARENT, dp(380)))
+
+        val dialog = showGlassContentDialog(
+            title = "Select Variable",
+            content = container,
+            negativeText = "Cancel",
+            widthFraction = 0.88f,
+            forceFullWidth = true,
+        )
+
+        fun render(q: String) {
+            listBox.removeAllViews()
+            val query = q.trim().lowercase()
+            val filtered = if (query.isEmpty()) allVars else allVars.filter {
+                it.first.lowercase().contains(query) || it.second.lowercase().contains(query)
+            }
+            if (filtered.isEmpty()) {
+                listBox.addView(label("No matches", 14f, SECONDARY).apply {
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(20), 0, dp(20))
+                })
+                return
+            }
+            filtered.forEachIndexed { idx, (name, token) ->
+                if (idx > 0) listBox.addView(View(this).apply {
+                    setBackgroundColor(DIVIDER)
+                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1)
+                })
+                listBox.addView(LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(10), dp(11), dp(8), dp(11))
+                    isClickable = true
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onInsert(token)
+                    }
+                    addView(label(name, 14f, TEXT, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+        }
+        render("")
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = render(s?.toString() ?: "")
+        })
+    }
+
+    /** Images 3–4: Battery Level / Battery Temperature submenu with input box instead of slider. */
+    private fun batteryMetricDialog(isTemp: Boolean, done: (String, String) -> Unit) {
+        val labelTitle = if (isTemp) "Battery Temperature" else "Battery Level"
+        val unit = if (isTemp) "°C" else "%"
+        val maxVal = if (isTemp) 80 else 100
+        val defaultVal = if (isTemp) 40 else 50
+
+        val step1 = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val group1 = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        val rIncDec = glassRadioButton("Increase/Decrease", true)
+        val rAny = glassRadioButton("Any Change", false)
+        group1.addView(rIncDec)
+        group1.addView(rAny)
+        step1.addView(group1)
+
+        showGlassContentDialog(
+            title = labelTitle,
+            content = step1,
+            positiveText = "OK",
+            onPositive = {
+                if (rAny.isChecked) {
+                    val json = org.json.JSONObject().put("mode", "any").toString()
+                    done(json, "Any Change")
+                    true
+                } else {
+                    val step2 = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                    val dirGroup = RadioGroup(this).apply { orientation = RadioGroup.HORIZONTAL }
+                    val rDec = glassRadioButton("Decreases to", true)
+                    val rInc = glassRadioButton("Increases to", false)
+                    dirGroup.addView(rDec)
+                    dirGroup.addView(rInc)
+                    val numBox = EditText(this).apply {
+                        hint = "0 to $maxVal ($unit)"
+                        setText(defaultVal.toString())
+                        inputType = InputType.TYPE_CLASS_NUMBER
+                        setTextColor(TEXT); setHintTextColor(SECONDARY)
+                        background = glass(14, Glass.WELL)
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                    }
+                    step2.addView(dirGroup, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+                    step2.addView(numBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                    showGlassContentDialog(
+                        title = "$labelTitle Trigger",
+                        content = step2,
+                        positiveText = "OK",
+                        onPositive = {
+                            val n = numBox.text.toString().trim().toIntOrNull()
+                            if (n == null || n !in 0..maxVal) {
+                                toast("Enter a number from 0 to $maxVal")
+                                false
+                            } else {
+                                val mode = if (rInc.isChecked) "inc" else "dec"
+                                val json = org.json.JSONObject()
+                                    .put("mode", mode)
+                                    .put("value", n)
+                                    .toString()
+                                val summary = "${if (mode == "inc") "Increases to" else "Decreases to"} $n$unit"
+                                done(json, summary)
+                                true
+                            }
+                        },
+                        negativeText = "Cancel",
+                        widthFraction = 0.86f,
+                        forceFullWidth = true,
+                    )
+                    true
+                }
+            },
+            negativeText = "Cancel",
+            widthFraction = 0.84f,
+            forceFullWidth = true,
+        )
+    }
+
+    /** Image 5: Power Connected/Disconnected submenu. */
+    private fun powerEventDialog(done: (String, String) -> Unit) {
+        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        val rOn = glassRadioButton("Power Connected", true)
+        val rOff = glassRadioButton("Power Disconnected", false)
+        group.addView(rOn)
+        group.addView(rOff)
+        layout.addView(group)
+        showGlassContentDialog(
+            title = "Select Option",
+            content = layout,
+            positiveText = "OK",
+            onPositive = {
+                if (rOn.isChecked) done(Trigger.POWER_ON.name, "Power Connected")
+                else done(Trigger.POWER_OFF.name, "Power Disconnected")
+                true
+            },
+            negativeText = "Cancel",
+            widthFraction = 0.84f,
+            forceFullWidth = true,
+        )
     }
 
     /** Builds the reusable "Applications: All applications  [⊞]" row. */
@@ -1144,8 +1381,10 @@ class EditActivity : Screen() {
 
         val cbRegex = glassCheckBox("Enable regular expression matching", false)
         val cbCase = glassCheckBox("Case insensitive", true)
+        val cbOverlays = glassCheckBox("Include overlays", false)
         layout.addView(cbRegex)
         layout.addView(cbCase)
+        layout.addView(cbOverlays)
 
         fun rateText(): String {
             val ms = Store.readScreenUpdateRateMs(this)
@@ -1185,6 +1424,7 @@ class EditActivity : Screen() {
                     .put("match", match)
                     .put("regex", cbRegex.isChecked)
                     .put("ci", cbCase.isChecked)
+                    .put("overlays", cbOverlays.isChecked)
                     .put("text", query)
                     .put("apps", org.json.JSONArray(selectedPkgs))
                     .toString()

@@ -112,7 +112,11 @@ class MacroAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun isMacroxForeground(eventPkg: String): Boolean =
+        eventPkg == packageName || lastForegroundPkg == packageName
+
     private fun checkPopupMessage(event: AccessibilityEvent, pkg: String) {
+        if (isMacroxForeground(pkg)) return
         val eventText = event.text?.joinToString(" ")?.trim().orEmpty()
         if (eventText.isEmpty()) return
         val now = System.currentTimeMillis()
@@ -134,6 +138,7 @@ class MacroAccessibilityService : AccessibilityService() {
     }
 
     private fun checkScreenContentThrottled(pkg: String) {
+        if (isMacroxForeground(pkg)) return
         val now = System.currentTimeMillis()
         val interval = Store.readScreenUpdateRateMs(this).coerceAtLeast(100L)
         if (now - lastScreenScanMs < interval) return
@@ -181,6 +186,7 @@ class MacroAccessibilityService : AccessibilityService() {
     }
 
     private fun fireUiClick(event: AccessibilityEvent, pkg: String, isLong: Boolean) {
+        if (isMacroxForeground(pkg)) return
         val label = event.text?.joinToString(" ")?.trim().orEmpty()
         val desc = event.contentDescription?.toString()?.trim().orEmpty()
         val nodeText = event.source?.text?.toString()?.trim().orEmpty()
