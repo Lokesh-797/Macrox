@@ -98,7 +98,8 @@ object Engine {
 
     private fun holds(c: Context, item: Item): Boolean {
         if (!item.enabled) return true
-        return when (Condition.valueOf(item.type)) {
+        val cond = Condition.values().firstOrNull { it.name == item.type } ?: return true
+        return when (cond) {
             Condition.SCREEN_ON -> screenOn(c)
             Condition.SCREEN_OFF -> !screenOn(c)
             Condition.CHARGING -> charging(c)
@@ -116,7 +117,13 @@ object Engine {
 
     private fun perform(c: Context, macro: Macro, item: Item) {
         val audio = c.getSystemService(AudioManager::class.java)
-        when (Action.valueOf(item.type)) {
+        val act = Action.values().firstOrNull { it.name == item.type }
+        if (act == null) {
+            val title = Catalog.actionTitle(item.type)
+            Store.addLog(c, "${macro.name}: '$title' logged (system API pending)")
+            return
+        }
+        when (act) {
             Action.NOTIFY -> {
                 val text = resolveVars(macro, item.value)
                 val nm = c.getSystemService(NotificationManager::class.java)

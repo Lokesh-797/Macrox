@@ -222,7 +222,36 @@ abstract class Screen : Activity() {
         buttonTintList = ColorStateList(states, intArrayOf(CHOSEN, SECONDARY))
     }
 
-    /** Measures natural width of a popup panel based on its longest text/header/option, clamped to screen. */
+    /** Computes exact tight width from longest header/entry text using TextPaint (never bloated by MATCH_PARENT). */
+    private fun measureTextPopupWidth(
+        title: String?,
+        entries: List<PopupEntry>,
+        titleSp: Float,
+        itemSp: Float,
+        hPadDp: Int,
+        minDp: Int = 128,
+        maxFraction: Float = 0.88f,
+    ): Int {
+        val density = resources.displayMetrics.density
+        val scaled = resources.displayMetrics.scaledDensity
+        val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        var maxTextPx = 0f
+        if (!title.isNullOrBlank()) {
+            paint.textSize = titleSp * scaled
+            maxTextPx = maxOf(maxTextPx, paint.measureText(title))
+        }
+        paint.textSize = itemSp * scaled
+        entries.forEach { e ->
+            maxTextPx = maxOf(maxTextPx, paint.measureText(e.title))
+        }
+        val desired = (maxTextPx + hPadDp * density).roundToInt()
+        val maxW = (resources.displayMetrics.widthPixels * maxFraction).roundToInt()
+        return desired.coerceIn(dp(minDp), maxW)
+    }
+
+    /** Measures natural width of a custom content dialog panel. */
     private fun measurePopupWidth(panel: View, minDp: Int = 168, maxFraction: Float = 0.92f): Int {
         val screenW = resources.displayMetrics.widthPixels
         val minW = dp(minDp)
@@ -239,19 +268,19 @@ abstract class Screen : Activity() {
         layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1.coerceAtLeast(dp(1) / 2))
     }
 
-    /** Image 1 style centered glass popup list (auto-sized width to longest header/option). */
+    /** Image 1 style centered glass popup list (tight width hugging longest header/option). */
     fun showGlassPopup(title: String? = null, entries: List<PopupEntry>, onDismiss: (() -> Unit)? = null): Dialog {
         val dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = glass(24, Glass.PANEL)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
         if (!title.isNullOrBlank()) {
             panel.addView(label(title, 17f, CHOSEN, true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(20), dp(10), dp(20), dp(12))
+                setPadding(dp(14), dp(10), dp(14), dp(12))
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             panel.addView(dividerView())
         }
@@ -260,7 +289,7 @@ abstract class Screen : Activity() {
             if (idx > 0) listBox.addView(dividerView())
             listBox.addView(label(entry.title, 15f, entry.color, true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(20), dp(13), dp(20), dp(13))
+                setPadding(dp(16), dp(12), dp(16), dp(12))
                 alpha = if (entry.enabled) 1f else 0.35f
                 isClickable = entry.enabled
                 isEnabled = entry.enabled
@@ -279,7 +308,7 @@ abstract class Screen : Activity() {
             panel.addView(listBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         dialog.setContentView(panel)
-        val w = measurePopupWidth(panel, minDp = 190, maxFraction = 0.90f)
+        val w = measureTextPopupWidth(title, entries, titleSp = 17f, itemSp = 15f, hPadDp = 56, minDp = 148, maxFraction = 0.88f)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setDimAmount(0.65f)
@@ -292,7 +321,7 @@ abstract class Screen : Activity() {
         return dialog
     }
 
-    /** Image 1 style right-side popup menu anchored cleanly to a 3-dot button, auto-sized to longest option. */
+    /** Image 1 style right-side popup menu anchored cleanly to a 3-dot button, tight width hugging longest option. */
     fun showAnchoredGlassMenu(anchor: View, entries: List<PopupEntry>, title: String? = null) {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -300,7 +329,8 @@ abstract class Screen : Activity() {
             elevation = dp(12).toFloat()
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        val popup = PopupWindow(panel, WRAP_CONTENT, WRAP_CONTENT, true).apply {
+        val w = measureTextPopupWidth(title, entries, titleSp = 15f, itemSp = 14f, hPadDp = 46, minDp = 128, maxFraction = 0.78f)
+        val popup = PopupWindow(panel, w, WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             elevation = dp(12).toFloat()
@@ -308,7 +338,7 @@ abstract class Screen : Activity() {
         if (!title.isNullOrBlank()) {
             panel.addView(label(title, 15f, CHOSEN, true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(16), dp(8), dp(16), dp(10))
+                setPadding(dp(12), dp(8), dp(12), dp(10))
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             panel.addView(dividerView())
         }
@@ -316,7 +346,7 @@ abstract class Screen : Activity() {
             if (idx > 0) panel.addView(dividerView())
             panel.addView(label(entry.title, 14f, entry.color, true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(18), dp(11), dp(18), dp(11))
+                setPadding(dp(14), dp(11), dp(14), dp(11))
                 alpha = if (entry.enabled) 1f else 0.35f
                 isClickable = entry.enabled
                 isEnabled = entry.enabled
@@ -328,8 +358,6 @@ abstract class Screen : Activity() {
                 }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        val w = measurePopupWidth(panel, minDp = 160, maxFraction = 0.85f)
-        popup.width = w
         val xOff = anchor.width - w
         popup.showAsDropDown(anchor, xOff, dp(4))
     }

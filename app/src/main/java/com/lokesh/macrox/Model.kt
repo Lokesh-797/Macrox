@@ -407,24 +407,45 @@ object Store {
         return list
     }
 
-    /** Imports only the macros selected by the user from a parsed .macrox archive. */
-    fun importSelectedMacros(c: Context, chosen: List<Macro>): Int {
-        if (chosen.isEmpty()) return 0
+    fun collapsedCategories(c: Context): Set<String> =
+        prefs(c).getStringSet("collapsed_cats", emptySet()) ?: emptySet()
+
+    fun toggleCategoryCollapsed(c: Context, name: String) {
+        val set = collapsedCategories(c).toMutableSet()
+        if (!set.add(name)) set.remove(name)
+        prefs(c).edit().putStringSet("collapsed_cats", set).apply()
+    }
+
+    /**
+     * Imports only selected macros from a parsed .macrox archive.
+     * Skips any macro already saved (same ID or same name + triggers/actions signature).
+     * Returns Pair(importedCount, skippedCount).
+     */
+    fun importSelectedMacros(c: Context, chosen: List<Macro>): Pair<Int, Int> {
+        if (chosen.isEmpty()) return 0 to 0
         val existing = load(c).toMutableList()
         val usedIds = existing.map { it.id }.toMutableSet()
+        fun signature(m: Macro) =
+            "${m.name.trim().lowercase()}|${JSONArray(m.triggers.map { it.json() })}|${JSONArray(m.actions.map { it.json() })}"
+        val existingSigs = existing.map { signature(it) }.toMutableSet()
+        var imported = 0
+        var skipped = 0
         var stamp = System.currentTimeMillis()
         chosen.forEach { m ->
-            if (m.category.isNotBlank()) addCategory(c, m.category)
-            if (m.id in usedIds) {
-                while (stamp in usedIds) stamp++
-                m.id = stamp++
-                m.createdAt = m.id
+            val sig = signature(m)
+            if (m.id in usedIds || sig in existingSigs) {
+                skipped++
+                return@forEach
             }
+            if (m.category.isNotBlank()) addCategory(c, m.category)
+            while (m.id in usedIds) { m.id = stamp++; m.createdAt = m.id }
             usedIds.add(m.id)
+            existingSigs.add(sig)
             existing.add(m)
+            imported++
         }
         saveAll(c, existing)
-        return chosen.size
+        return imported to skipped
     }
 
     fun running(c: Context) = prefs(c).getBoolean("running", true)

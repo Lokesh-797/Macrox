@@ -219,18 +219,25 @@ class EditActivity : Screen() {
         }, 12)
     }
 
+    private fun isDuplicate(list: List<Item>, type: String, value: String, label: String): Boolean =
+        list.any { it.type == type && it.value == value && it.label == label }
+
     private fun triggersSection() {
-        val choices = Trigger.values().map { Choice(it.name, it.title, it.category, it.input) }
+        val choices = Catalog.triggers.map { Choice(it.type, it.title, it.category, it.input, it.needsAccessibility) }
         sectionCard(
             kind = "trigger",
             title = "Triggers",
             headerTone = triggerHeaderTone,
             backingList = macro.triggers,
             onAdd = {
-                showCategorizedPicker("Add Trigger", choices) { chosen ->
+                showCategorizedPicker("Add Trigger", Catalog.triggerCategories, choices) { chosen ->
                     ask(chosen) { value, label ->
-                        macro.triggers.add(Item(chosen.type, value, label))
-                        rebuild()
+                        if (isDuplicate(macro.triggers, chosen.type, value, label)) {
+                            toast("Trigger already added")
+                        } else {
+                            macro.triggers.add(Item(chosen.type, value, label))
+                            rebuild()
+                        }
                     }
                 }
             }
@@ -244,7 +251,7 @@ class EditActivity : Screen() {
             val itemsBox = this
             macro.triggers.forEachIndexed { index, item ->
                 val choice = choices.firstOrNull { it.type == item.type }
-                val title = choice?.title ?: item.type
+                val title = choice?.title ?: Catalog.triggerTitle(item.type)
                 val subtitle = formatItemSubtitle(item)
                 val row = LinearLayout(context)
                 row.apply {
@@ -269,7 +276,7 @@ class EditActivity : Screen() {
 
                     // Per-trigger constraints indented with connector line
                     item.constraints.forEachIndexed { cIdx, cItem ->
-                        val cTitle = Condition.values().firstOrNull { it.name == cItem.type }?.title ?: cItem.type
+                        val cTitle = Catalog.constraintTitle(cItem.type)
                         val cSub = formatItemSubtitle(cItem)
                         addView(LinearLayout(context).apply {
                             gravity = Gravity.CENTER_VERTICAL
@@ -292,7 +299,7 @@ class EditActivity : Screen() {
     }
 
     private fun actionsSection() {
-        val choices = Action.values().map { Choice(it.name, it.title, it.category, it.input, it.needsAccessibility) }
+        val choices = Catalog.actions.map { Choice(it.type, it.title, it.category, it.input, it.needsAccessibility) }
         val accessibilityOn = MacroAccessibilityService.isEnabled(this)
         sectionCard(
             kind = "action",
@@ -300,10 +307,14 @@ class EditActivity : Screen() {
             headerTone = actionHeaderTone,
             backingList = macro.actions,
             onAdd = {
-                showCategorizedPicker("Add Action", choices) { chosen ->
+                showCategorizedPicker("Add Action", Catalog.actionCategories, choices) { chosen ->
                     ask(chosen) { value, label ->
-                        macro.actions.add(Item(chosen.type, value, label))
-                        rebuild()
+                        if (isDuplicate(macro.actions, chosen.type, value, label)) {
+                            toast("Action already added")
+                        } else {
+                            macro.actions.add(Item(chosen.type, value, label))
+                            rebuild()
+                        }
                     }
                 }
             }
@@ -316,11 +327,11 @@ class EditActivity : Screen() {
             }
             val itemsBox = this
             macro.actions.forEachIndexed { index, item ->
-                val actionDef = Action.values().firstOrNull { it.name == item.type }
                 val choice = choices.firstOrNull { it.type == item.type }
-                val title = actionDef?.title ?: item.type
+                val actionDef = Action.values().firstOrNull { it.name == item.type }
+                val title = choice?.title ?: Catalog.actionTitle(item.type)
                 val subtitle = formatItemSubtitle(item)
-                val needsWarn = (actionDef?.needsAccessibility == true) && !accessibilityOn
+                val needsWarn = ((actionDef?.needsAccessibility == true) || (choice?.needsAccessibility == true)) && !accessibilityOn
 
                 val row = LinearLayout(context)
                 row.apply {
@@ -364,17 +375,21 @@ class EditActivity : Screen() {
     }
 
     private fun constraintsSection() {
-        val choices = Condition.values().map { Choice(it.name, it.title, it.category, it.input) }
+        val choices = Catalog.constraints.map { Choice(it.type, it.title, it.category, it.input, it.needsAccessibility) }
         sectionCard(
             kind = "constraint",
             title = "Constraints",
             headerTone = constraintHeaderTone,
             backingList = macro.conditions,
             onAdd = {
-                showCategorizedPicker("Add Constraint", choices) { chosen ->
+                showCategorizedPicker("Add Constraint", Catalog.constraintCategories, choices) { chosen ->
                     ask(chosen) { value, label ->
-                        macro.conditions.add(Item(chosen.type, value, label))
-                        rebuild()
+                        if (isDuplicate(macro.conditions, chosen.type, value, label)) {
+                            toast("Constraint already added")
+                        } else {
+                            macro.conditions.add(Item(chosen.type, value, label))
+                            rebuild()
+                        }
                     }
                 }
             }
@@ -388,7 +403,7 @@ class EditActivity : Screen() {
             val itemsBox = this
             macro.conditions.forEachIndexed { index, item ->
                 val choice = choices.firstOrNull { it.type == item.type }
-                val title = choice?.title ?: item.type
+                val title = choice?.title ?: Catalog.constraintTitle(item.type)
                 val subtitle = formatItemSubtitle(item)
                 val row = LinearLayout(context)
                 row.apply {
@@ -486,12 +501,14 @@ class EditActivity : Screen() {
                         if (!dragging) return@setOnTouchListener false
                         dragging = false
                         val finalTarget = targetIndex.coerceIn(0, backingList.lastIndex)
-                        resetTranslations()
                         if (finalTarget != startIndex && event.actionMasked == MotionEvent.ACTION_UP) {
                             val moved = backingList.removeAt(startIndex)
                             backingList.add(finalTarget, moved)
+                            // Rebuild directly without resetting translations first (prevents 1-frame snap-back flicker)
+                            rebuild()
+                        } else {
+                            resetTranslations()
                         }
-                        scroll.post { rebuild() }
                         true
                     }
                     else -> false
@@ -526,11 +543,15 @@ class EditActivity : Screen() {
         })
         if (kind == "trigger") {
             entries.add(PopupEntry("Add constraint") {
-                val cChoices = Condition.values().map { Choice(it.name, it.title, it.category, it.input) }
-                showCategorizedPicker("Add Trigger Constraint", cChoices) { chosen ->
+                val cChoices = Catalog.constraints.map { Choice(it.type, it.title, it.category, it.input, it.needsAccessibility) }
+                showCategorizedPicker("Add Trigger Constraint", Catalog.constraintCategories, cChoices) { chosen ->
                     ask(chosen) { v, l ->
-                        item.constraints.add(Item(chosen.type, v, l))
-                        rebuild()
+                        if (isDuplicate(item.constraints, chosen.type, v, l)) {
+                            toast("Constraint already added on this trigger")
+                        } else {
+                            item.constraints.add(Item(chosen.type, v, l))
+                            rebuild()
+                        }
                     }
                 }
             })
@@ -566,8 +587,16 @@ class EditActivity : Screen() {
         }
     }
 
-    /** Categorized, searchable picker in Image 1 glass popup style. */
-    private fun showCategorizedPicker(title: String, choices: List<Choice>, onPick: (Choice) -> Unit) {
+    /**
+     * Collapsible categorized & searchable picker (no help ? or 3-dot buttons).
+     * Categories start collapsed and expand/hide on tap; search auto-expands matches.
+     */
+    private fun showCategorizedPicker(
+        title: String,
+        categoryOrder: List<String>,
+        choices: List<Choice>,
+        onPick: (Choice) -> Unit,
+    ) {
         val container = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val search = EditText(this).apply {
             hint = "Search..."
@@ -579,9 +608,17 @@ class EditActivity : Screen() {
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val sv = ScrollView(this).apply { addView(body) }
         container.addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
-        container.addView(sv, LinearLayout.LayoutParams(MATCH_PARENT, dp(380)))
+        container.addView(sv, LinearLayout.LayoutParams(MATCH_PARENT, dp(420)))
 
-        val dialog = showGlassContentDialog(title = title, content = container, negativeText = "Close", widthFraction = 0.88f)
+        val dialog = showGlassContentDialog(
+            title = title,
+            content = container,
+            negativeText = "Close",
+            widthFraction = 0.90f,
+            forceFullWidth = true,
+        )
+
+        val expanded = mutableSetOf<String>()
 
         fun render(query: String) {
             body.removeAllViews()
@@ -596,32 +633,54 @@ class EditActivity : Screen() {
                 })
                 return
             }
-            filtered.groupBy { it.category }.toSortedMap().forEach { (cat, group) ->
-                body.addView(label(cat, 12f, CHOSEN, true).apply {
-                    setPadding(dp(6), dp(10), dp(6), dp(4))
-                })
-                group.forEachIndexed { idx, ch ->
-                    if (idx > 0) {
-                        body.addView(View(this).apply {
-                            setBackgroundColor(DIVIDER)
-                            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1)
-                        })
-                    }
-                    body.addView(LinearLayout(this).apply {
-                        gravity = Gravity.CENTER_VERTICAL
-                        setPadding(dp(10), dp(11), dp(8), dp(11))
-                        isClickable = true
-                        setOnClickListener {
-                            dialog.dismiss()
-                            onPick(ch)
+            val grouped = filtered.groupBy { it.category }
+            val orderedCats = (categoryOrder + grouped.keys.filter { it !in categoryOrder }).filter { it in grouped }
+            orderedCats.forEach { cat ->
+                val group = grouped[cat] ?: return@forEach
+                val isOpen = q.isNotEmpty() || cat in expanded
+                // Collapsible category header row
+                body.addView(LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = glass(14, Glass.KEY, tone = itemTileTone)
+                    setPadding(dp(12), dp(11), dp(12), dp(11))
+                    isClickable = true
+                    setOnClickListener {
+                        if (q.isEmpty()) {
+                            if (!expanded.add(cat)) expanded.remove(cat)
+                            render(query)
                         }
-                        addView(label(ch.title, 15f, TEXT, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                        if (ch.needsAccessibility) {
-                            addView(label("A11y", 11f, 0xFFFFE082.toInt(), true).apply {
-                                setPadding(dp(6), 0, dp(4), 0)
+                    }
+                    addView(label(if (isOpen) "▾" else "▸", 15f, CHOSEN, true).apply {
+                        setPadding(0, 0, dp(10), 0)
+                    })
+                    addView(label(cat, 15f, TEXT, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    addView(label("${group.size}", 12f, SECONDARY, true))
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+
+                if (isOpen) {
+                    group.forEachIndexed { idx, ch ->
+                        if (idx > 0) {
+                            body.addView(View(this).apply {
+                                setBackgroundColor(DIVIDER)
+                                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1)
                             })
                         }
-                    }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                        body.addView(LinearLayout(this).apply {
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(22), dp(10), dp(10), dp(10))
+                            isClickable = true
+                            setOnClickListener {
+                                dialog.dismiss()
+                                onPick(ch)
+                            }
+                            addView(label(ch.title, 14f, TEXT, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                            if (ch.needsAccessibility) {
+                                addView(label("A11y", 11f, 0xFFFFE082.toInt(), true).apply {
+                                    setPadding(dp(6), 0, dp(4), 0)
+                                })
+                            }
+                        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                    }
                 }
             }
         }

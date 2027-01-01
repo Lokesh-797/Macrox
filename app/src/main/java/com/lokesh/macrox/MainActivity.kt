@@ -108,9 +108,15 @@ class MainActivity : Screen() {
             return
         }
         showSelectMacrosDialog("Import Macros (${parsed.size})", parsed, "Import") { chosen ->
-            val count = Store.importSelectedMacros(this, chosen)
+            val (imported, skipped) = Store.importSelectedMacros(this, chosen)
             MacroService.schedule(this)
-            toast("Imported $count macro(s)")
+            val msg = when {
+                imported > 0 && skipped > 0 -> "Imported $imported macro(s), skipped $skipped duplicate(s)"
+                imported > 0 -> "Imported $imported macro(s)"
+                skipped > 0 -> "Already saved — skipped $skipped duplicate(s)"
+                else -> "Nothing imported"
+            }
+            toast(msg)
             rebuild()
         }
     }
@@ -159,7 +165,8 @@ class MainActivity : Screen() {
             })
             val dots = label("⋮", 24f, TEXT, true).apply {
                 gravity = Gravity.CENTER
-                setPadding(dp(10), dp(4), dp(8), dp(4))
+                minWidth = dp(44)
+                minHeight = dp(44)
                 isClickable = true
                 isFocusable = true
             }
@@ -167,47 +174,70 @@ class MainActivity : Screen() {
             addView(dots)
         })
 
-        // Inline search bar + separate category containers
+        // Inline search bar + separate collapsible category containers
         val resultsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val collapsedSet = Store.collapsedCategories(this)
 
         fun addCategoryContainer(title: String, items: List<Macro>, isPinnedGroup: Boolean = false) {
+            val collapseKey = if (isPinnedGroup) "__pinned__" else title
+            val isCollapsed = collapseKey in collapsedSet && searchQuery.isBlank()
             val container = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 background = glass(22, Glass.PANEL)
-                setPadding(dp(12), dp(10), dp(12), dp(12))
+                setPadding(dp(12), dp(8), dp(12), if (isCollapsed) dp(8) else dp(12))
             }
-            container.addView(
-                label(
-                    if (isPinnedGroup) "📌  $title (${items.size})" else "$title (${items.size})",
-                    14f,
-                    if (isPinnedGroup) CHOSEN else ACCENT,
-                    true
-                ).apply { setPadding(dp(6), dp(2), dp(6), dp(6)) },
-                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
-            )
-            items.forEach { m ->
-                val triggers = m.triggers.joinToString(", ") {
-                    describe(it, Trigger.values().firstOrNull { t -> t.name == it.type }?.title)
+            // Collapsible category header with expand/collapse arrow indicator
+            container.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    Store.toggleCategoryCollapsed(this@MainActivity, collapseKey)
+                    rebuild()
                 }
-                val lastAct = formatLastActivated(m.lastActivatedAt)
-                val summary = if (triggers.isNotEmpty()) "$lastAct\n$triggers" else lastAct
-                val rightBox = LinearLayout(this).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    addView(switch(m.enabled) { on ->
-                        m.enabled = on
-                        Store.put(this@MainActivity, m)
-                        MacroService.schedule(this@MainActivity)
-                    })
-                    val rowDots = label("⋮", 22f, SECONDARY, true).apply {
-                        gravity = Gravity.CENTER
-                        setPadding(dp(10), dp(4), dp(6), dp(4))
-                        isClickable = true
-                        isFocusable = true
+                addView(label(if (isCollapsed) "▸" else "▾", 16f, if (isPinnedGroup) CHOSEN else ACCENT, true).apply {
+                    setPadding(0, 0, dp(8), 0)
+                })
+                addView(
+                    label(
+                        if (isPinnedGroup) "📌  $title (${items.size})" else "$title (${items.size})",
+                        14f,
+                        if (isPinnedGroup) CHOSEN else ACCENT,
+                        true
+                    ),
+                    LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+                )
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+            if (!isCollapsed) {
+                items.forEach { m ->
+                    val triggers = m.triggers.joinToString(", ") {
+                        describe(it, Catalog.triggerTitle(it.type))
                     }
-                    rowDots.setOnClickListener { showMacroRowMenu(rowDots, m) }
-                    addView(rowDots)
+                    val lastAct = formatLastActivated(m.lastActivatedAt)
+                    val summary = if (triggers.isNotEmpty()) "$lastAct\n$triggers" else lastAct
+                    val rightBox = LinearLayout(this).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        isClickable = true
+                        addView(switch(m.enabled) { on ->
+                            m.enabled = on
+                            Store.put(this@MainActivity, m)
+                            MacroService.schedule(this@MainActivity)
+                        })
+                        val rowDots = label("⋮", 24f, SECONDARY, true).apply {
+                            gravity = Gravity.CENTER
+                            minWidth = dp(48)
+                            minHeight = dp(48)
+                            setPadding(dp(14), dp(10), dp(10), dp(10))
+                            isClickable = true
+                            isFocusable = true
+                        }
+                        rowDots.setOnClickListener { showMacroRowMenu(rowDots, m) }
+                        addView(rowDots)
+                    }
+                    container.entry(m.name, summary, rightBox) { edit(m.id) }
                 }
-                container.entry(m.name, summary, rightBox) { edit(m.id) }
             }
             resultsBox.addSpaced(container, 10)
         }
@@ -308,7 +338,17 @@ class MainActivity : Screen() {
                 toast(if (target) "All macros enabled" else "All macros disabled")
                 rebuild()
             },
-            PopupEntry("Import macros") { showImportDialog() },
+            PopupEntry("Import macros") {
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                }
+                try {
+                    startActivityForResult(intent, REQ_IMPORT_FILE)
+                } catch (_: Exception) {
+                    toast("No file picker available")
+                }
+            },
             PopupEntry("Export macros", enabled = all.isNotEmpty()) {
                 showSelectMacrosDialog("Export Macros", all, "Export") { chosen ->
                     val archive = Store.exportMacrosArchive(chosen)
