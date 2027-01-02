@@ -30,7 +30,6 @@ class MainActivity : Screen() {
     private var searchQuery = ""
     private var pendingExportData: String? = null
     private var focusSearchOnBuild = false
-    private var permissionsExpanded = false
 
     private val REQ_IMPORT_FILE = 101
     private val REQ_EXPORT_FILE = 102
@@ -561,7 +560,6 @@ class MainActivity : Screen() {
                 MacroService.sync(this@MainActivity)
             }) {}
         }
-        val own = Uri.parse("package:$packageName")
         val a11yOn = MacroAccessibilityService.isEnabled(this@MainActivity)
         val overlayOn = Settings.canDrawOverlays(this@MainActivity)
         val bankOk = !a11yOn && !overlayOn
@@ -569,50 +567,12 @@ class MainActivity : Screen() {
             entry(
                 "Permissions",
                 if (bankOk) "Banking-safe • Tap to manage" else "Review optional permissions",
-                label(
-                    if (permissionsExpanded) "▾" else "▸",
-                    18f,
-                    if (bankOk) SUCCESS else 0xFFFFB74D.toInt(),
-                    true
-                ).apply { setPadding(dp(8), 0, dp(4), 0) }
+                label(if (bankOk) "Safe  ›" else "Review  ›", 13f, if (bankOk) SUCCESS else 0xFFFFB74D.toInt(), true)
             ) {
-                permissionsExpanded = !permissionsExpanded
-                rebuild()
-            }
-            if (permissionsExpanded) {
-                permission(
-                    "Accessibility (UI Interaction)",
-                    if (a11yOn) "ON — turn OFF if banking app blocks access" else "OFF (Safe) — optional for Click & Screen Off",
-                    a11yOn,
-                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                )
-                permission(
-                    "Display over other apps",
-                    if (overlayOn) "ON — turn OFF if banking app warns" else "OFF (Safe) — optional for opening apps/links",
-                    overlayOn,
-                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, own)
-                )
-                permission("Notifications", "For 'Show a notification'",
-                    getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
-                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-                permission("Modify system settings", "For brightness", Settings.System.canWrite(this@MainActivity),
-                    Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, own))
-                permission("Do Not Disturb access", "For ringer modes",
-                    getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted,
-                    Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-                permission("No battery limit", "So macros keep running",
-                    getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, own))
+                startActivity(Intent(this@MainActivity, PermissionsActivity::class.java))
             }
         }
     }
-
-    private fun LinearLayout.permission(title: String, why: String, given: Boolean, ask: Intent) =
-        entry(title, why, label(if (given) "On" else "Allow", 14f, if (given) SECONDARY else CHOSEN, true)) {
-            try { startActivity(ask) } catch (e: Exception) {
-                showGlassPopup("Open Settings", listOf(PopupEntry("OK") {}))
-            }
-        }
 
     override fun bottomBar(): View = LinearLayout(this).apply {
         background = glass(20, Glass.PANEL)

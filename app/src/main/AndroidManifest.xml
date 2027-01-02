@@ -51,6 +51,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".EditActivity" android:exported="false" />
+        <activity android:name=".PermissionsActivity" android:exported="false" />
         <activity
             android:name=".DialogActivity"
             android:exported="false"

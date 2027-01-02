@@ -893,7 +893,7 @@ class EditActivity : Screen() {
         container.addView(loadingBox, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         val selectedPkgs = initialSelected.toMutableSet()
-        var allApps: List<Pair<String, String>> = emptyList()
+        var allApps: List<Triple<String, String, android.graphics.drawable.Drawable?>> = emptyList()
         var allCheckedInitially = initialSelected.isEmpty()
         var updatingAll = false
 
@@ -918,8 +918,12 @@ class EditActivity : Screen() {
         Thread {
             val loaded = packageManager.queryIntentActivities(
                 Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
-            ).map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
-                .distinctBy { it.first }
+            ).map {
+                val pkg = it.activityInfo.packageName
+                val label = it.loadLabel(packageManager).toString()
+                val icon = try { it.loadIcon(packageManager) } catch (_: Exception) { null }
+                Triple(pkg, label, icon)
+            }.distinctBy { it.first }
                 .sortedBy { it.second.lowercase() }
 
             runOnUiThread {
@@ -950,7 +954,12 @@ class EditActivity : Screen() {
                     val filtered = if (q.isEmpty()) allApps else allApps.filter {
                         it.second.lowercase().contains(q) || it.first.lowercase().contains(q)
                     }
-                    filtered.forEach { (pkg, appName) ->
+                    filtered.forEach { (pkg, appName, appIcon) ->
+                        val row = LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(2), dp(2), dp(2), dp(2))
+                        }
                         val cb = glassCheckBox(appName, pkg in selectedPkgs)
                         cb.setOnCheckedChangeListener { _, checked ->
                             if (checked) selectedPkgs.add(pkg) else selectedPkgs.remove(pkg)
@@ -958,7 +967,17 @@ class EditActivity : Screen() {
                             cbAll.isChecked = allApps.isNotEmpty() && selectedPkgs.size == allApps.size
                             updatingAll = false
                         }
-                        listBox.addView(cb, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                        val iconView = android.widget.ImageView(this).apply {
+                            setImageDrawable(appIcon)
+                            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                        }
+                        row.addView(iconView, LinearLayout.LayoutParams(dp(26), dp(26)).apply {
+                            marginStart = dp(4)
+                            marginEnd = dp(8)
+                        })
+                        row.addView(cb, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                        row.setOnClickListener { cb.toggle() }
+                        listBox.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
                     }
                 }
 
@@ -1716,8 +1735,12 @@ class EditActivity : Screen() {
         Thread {
             val loaded = packageManager.queryIntentActivities(
                 Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
-            ).map { it.activityInfo.packageName to it.loadLabel(packageManager).toString() }
-                .distinctBy { it.first }
+            ).map {
+                val pkg = it.activityInfo.packageName
+                val label = it.loadLabel(packageManager).toString()
+                val icon = try { it.loadIcon(packageManager) } catch (_: Exception) { null }
+                Triple(pkg, label, icon)
+            }.distinctBy { it.first }
                 .sortedBy { it.second.lowercase() }
             runOnUiThread {
                 if (!dialog.isShowing) return@runOnUiThread
@@ -1742,18 +1765,25 @@ class EditActivity : Screen() {
                     val filtered = if (query.isEmpty()) loaded else loaded.filter {
                         it.second.lowercase().contains(query) || it.first.lowercase().contains(query)
                     }
-                    filtered.forEachIndexed { idx, (pkg, lbl) ->
+                    filtered.forEachIndexed { idx, (pkg, lbl, appIcon) ->
                         if (idx > 0) listBox.addView(View(this).apply {
                             setBackgroundColor(DIVIDER)
                             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1)
                         })
-                        listBox.addView(label(lbl, 15f, TEXT, true).apply {
-                            setPadding(dp(10), dp(12), dp(10), dp(12))
+                        listBox.addView(LinearLayout(this).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(dp(8), dp(10), dp(8), dp(10))
                             isClickable = true
                             setOnClickListener {
                                 dialog.dismiss()
                                 done(pkg, lbl)
                             }
+                            addView(android.widget.ImageView(this@EditActivity).apply {
+                                setImageDrawable(appIcon)
+                                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                            }, LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(10) })
+                            addView(label(lbl, 15f, TEXT, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
                     }
                 }

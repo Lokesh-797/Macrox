@@ -124,8 +124,11 @@ abstract class Screen : Activity() {
         }
         bar?.let { root.removeView(it) }
         bar = bottomBar()?.also {
-            root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                setMargins(dp(22), dp(3), dp(22), dp(7))
+            val barW = (resources.displayMetrics.widthPixels * 0.65f).roundToInt()
+            root.addView(it, LinearLayout.LayoutParams(barW, WRAP_CONTENT).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(3)
+                bottomMargin = dp(8)
             })
         }
         scroll.post { scroll.scrollTo(0, position) }
