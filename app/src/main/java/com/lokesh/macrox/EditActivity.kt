@@ -627,8 +627,8 @@ class EditActivity : Screen() {
             title = title,
             content = container,
             negativeText = "Close",
-            widthFraction = 0.90f,
-            forceFullWidth = true,
+            widthFraction = 0.84f,
+            forceFullWidth = false,
         )
 
         val expanded = mutableSetOf<String>()
@@ -911,8 +911,8 @@ class EditActivity : Screen() {
                 true
             },
             negativeText = "Cancel",
-            widthFraction = 0.90f,
-            forceFullWidth = true,
+            widthFraction = 0.84f,
+            forceFullWidth = false,
         )
 
         Thread {
@@ -1049,8 +1049,8 @@ class EditActivity : Screen() {
             title = "Select Variable",
             content = container,
             negativeText = "Cancel",
-            widthFraction = 0.88f,
-            forceFullWidth = true,
+            widthFraction = 0.78f,
+            forceFullWidth = false,
         )
 
         fun render(q: String) {
@@ -1153,15 +1153,15 @@ class EditActivity : Screen() {
                             }
                         },
                         negativeText = "Cancel",
-                        widthFraction = 0.86f,
-                        forceFullWidth = true,
+                        widthFraction = 0.74f,
+                        forceFullWidth = false,
                     )
                     true
                 }
             },
             negativeText = "Cancel",
-            widthFraction = 0.84f,
-            forceFullWidth = true,
+            widthFraction = 0.68f,
+            forceFullWidth = false,
         )
     }
 
@@ -1184,8 +1184,8 @@ class EditActivity : Screen() {
                 true
             },
             negativeText = "Cancel",
-            widthFraction = 0.84f,
-            forceFullWidth = true,
+            widthFraction = 0.68f,
+            forceFullWidth = false,
         )
     }
 
@@ -1280,8 +1280,8 @@ class EditActivity : Screen() {
                 true
             },
             negativeText = "Cancel",
-            widthFraction = 0.88f,
-            forceFullWidth = true,
+            widthFraction = 0.78f,
+            forceFullWidth = false,
         )
     }
 
@@ -1339,8 +1339,8 @@ class EditActivity : Screen() {
                 true
             },
             negativeText = "Cancel",
-            widthFraction = 0.90f,
-            forceFullWidth = true,
+            widthFraction = 0.84f,
+            forceFullWidth = false,
             onReady = { ok -> bindOkToText(textBox, ok) },
         )
     }
@@ -1435,8 +1435,8 @@ class EditActivity : Screen() {
                 true
             },
             negativeText = "Cancel",
-            widthFraction = 0.90f,
-            forceFullWidth = true,
+            widthFraction = 0.84f,
+            forceFullWidth = false,
             onReady = { ok -> bindOkToText(textBox, ok) },
         )
     }
@@ -1498,8 +1498,8 @@ class EditActivity : Screen() {
                 true
             },
             negativeText = "Cancel",
-            widthFraction = 0.90f,
-            forceFullWidth = true,
+            widthFraction = 0.84f,
+            forceFullWidth = false,
             onReady = { ok -> bindOkToText(textBox, ok) },
         )
     }
@@ -1542,8 +1542,8 @@ class EditActivity : Screen() {
                 }
             },
             negativeText = "Cancel",
-            widthFraction = 0.88f,
-            forceFullWidth = true,
+            widthFraction = 0.78f,
+            forceFullWidth = false,
         )
     }
 
@@ -1710,8 +1710,8 @@ class EditActivity : Screen() {
             title = "Choose an app",
             content = container,
             negativeText = "Cancel",
-            widthFraction = 0.88f,
-            forceFullWidth = true,
+            widthFraction = 0.78f,
+            forceFullWidth = false,
         )
         Thread {
             val loaded = packageManager.queryIntentActivities(

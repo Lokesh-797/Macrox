@@ -52,6 +52,7 @@ abstract class Screen : Activity() {
     private lateinit var root: LinearLayout
     private var bar: View? = null
     private var fab: View? = null
+    private var lastImeVisible = false
 
     fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
 
@@ -76,6 +77,11 @@ abstract class Screen : Activity() {
                         android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
                     )
                     val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+                    val imeVisible = ime.bottom > bars.bottom
+                    if (lastImeVisible && !imeVisible) {
+                        v.post { onKeyboardHidden() }
+                    }
+                    lastImeVisible = imeVisible
                     v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
                 } else {
                     @Suppress("DEPRECATION")
@@ -94,6 +100,9 @@ abstract class Screen : Activity() {
     }
 
     protected abstract fun content()
+
+    /** Called when the soft keyboard closes (API 30+). */
+    protected open fun onKeyboardHidden() = Unit
 
     /** The bar under the list; null for screens without tabs. */
     protected open fun bottomBar(): View? = null
@@ -116,7 +125,7 @@ abstract class Screen : Activity() {
         bar?.let { root.removeView(it) }
         bar = bottomBar()?.also {
             root.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                setMargins(dp(12), dp(4), dp(12), dp(8))
+                setMargins(dp(22), dp(3), dp(22), dp(7))
             })
         }
         scroll.post { scroll.scrollTo(0, position) }
